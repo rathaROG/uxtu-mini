@@ -66,7 +66,7 @@
         <Control Id="Heading" Type="Text" X="16" Y="13" Width="320" Height="21" Text="{\MiniHeading}Install UXTU Mini [ProductVersion]"/>
         <Control Id="Intro" Type="Text" X="16" Y="38" Width="318" Height="20" Text="Setup will close Mini automatically. PawnIO will stay installed."/>
         <Control Id="Keep" Type="Text" X="16" Y="63" Width="315" Height="14" Text="{\MiniLabel}Upgrade"/>
-        <Control Id="KeepInfo" Type="Text" X="16" Y="79" Width="317" Height="24" Text="Keep your saved CPU values, startup tasks, reapply choices, overlay and appearance."/>
+        <Control Id="KeepInfo" Type="Text" X="16" Y="79" Width="317" Height="24" Text="Keep your saved CPU values, startup tasks, sign-in selections, overlay and appearance."/>
         <Control Id="Clear" Type="Text" X="16" Y="106" Width="316" Height="14" Text="{\MiniLabel}Clean install"/>
         <Control Id="ClearInfo" Type="Text" X="16" Y="122" Width="317" Height="27" Text="Start fresh. Remove Mini settings, sign-in tasks and diagnostic history for all Windows users."/>
         <Control Id="Rule" Type="Line" X="0" Y="155" Width="350" Height="1"/>
@@ -84,7 +84,7 @@
       </Dialog>
       <Dialog Id="MiniConfirmClean" Width="350" Height="155" Title="UXTU Mini Setup" NoMinimize="yes">
         <Control Id="Heading" Type="Text" X="16" Y="13" Width="318" Height="22" Text="{\MiniHeading}Remove all Mini settings?"/>
-        <Control Id="Notice" Type="Text" X="16" Y="43" Width="317" Height="42" Text="This clears saved CPU values, sign-in tasks, reapply choices, preferences and reports for every Windows user. This cannot be undone."/>
+        <Control Id="Notice" Type="Text" X="16" Y="43" Width="317" Height="42" Text="This clears saved CPU values, startup tasks, sign-in selections, preferences and reports for every Windows user. This cannot be undone."/>
         <Control Id="Keep" Type="Text" X="16" Y="86" Width="318" Height="19" Text="PawnIO and BIOS settings will stay unchanged."/>
         <Control Id="Rule" Type="Line" X="0" Y="111" Width="350" Height="1"/>
         <Control Id="Back" Type="PushButton" X="171" Y="122" Width="65" Height="22" Text="Back" Default="yes" Cancel="yes">

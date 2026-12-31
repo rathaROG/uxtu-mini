@@ -21,7 +21,7 @@
             </StackPanel>
             <TextBlock Margin="0,12,0,0" TextWrapping="Wrap" LineHeight="21">
                 <Run FontWeight="SemiBold" Foreground="{DynamicResource WarningBrush}">Save your work first.</Run>
-                Mini will clear saved CPU values and pending edits, turn off reapply at sign-in, then ask Windows to restart.
+                Mini will clear saved CPU values and pending edits, turn off Apply at sign-in, then ask Windows to restart.
             </TextBlock>
             <TextBlock Margin="0,9,0,0" Style="{StaticResource Soft}"
                        Text="Your BIOS, startup and overlay settings will stay the same."/>

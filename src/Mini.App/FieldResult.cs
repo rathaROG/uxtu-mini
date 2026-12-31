@@ -56,7 +56,7 @@ internal sealed record FieldResult(Outcome Status, string? Message, string Detai
         };
         if (note == null) return null;
         var details = previous.Heading + Environment.NewLine +
-            (previous.AtSignIn ? "Sign-in reapply" + Environment.NewLine : "") +
+            (previous.AtSignIn ? OperationReport.SignInSource + Environment.NewLine : "") +
             $"{result.Label} · {value} · {result.Status} · {result.Detail}";
         return new(result.Status, note, details) { PreviousTarget = value };
     }
@@ -75,7 +75,7 @@ internal sealed record FieldResult(Outcome Status, string? Message, string Detai
         var result = operations.MaxBy(r => Severity(r.Status))!;
         var details = string.Join(Environment.NewLine, operations.Select(r =>
             $"{r.Label} · {(r.Status == Outcome.NotSent ? "Not sent" : r.Status)} · {r.Detail}"));
-        if (report.AtSignIn) details = "Sign-in reapply" + Environment.NewLine + details;
+        if (report.AtSignIn) details = OperationReport.SignInSource + Environment.NewLine + details;
         // A later probe can show that a previously verified value has drifted.
         if (result.Status == Outcome.Verified && !MatchesReadback(field, target)) return null;
 

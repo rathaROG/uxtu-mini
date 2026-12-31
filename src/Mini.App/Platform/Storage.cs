@@ -10,6 +10,8 @@ namespace UxtuMini.Platform;
 internal sealed class Preferences
 {
     public bool StartInTray { get; set; }
+    public bool ShowSkipReminder { get; set; } = true;
+    public int ReapplySeconds { get; set; }
     public string CloseMode { get; set; } = "Tray";
     public string Theme { get; set; } = "System";
     public string ColorVibe { get; set; } = UxtuMini.Theme.Vibes[0].Name;
@@ -26,6 +28,7 @@ internal sealed class Preferences
         {
             if (new FileInfo(path).Length > 65536) return new();
             var value = JsonSerializer.Deserialize<Preferences>(File.ReadAllText(path)) ?? new();
+            if (!SignInPlan.RepeatIntervals.Contains(value.ReapplySeconds)) value.ReapplySeconds = 0;
             value.Overlay = value.Overlay?.Normalize() ?? new();
             if (value.CloseMode != "Exit") value.CloseMode = "Tray";
             if (value.Theme is not ("Dark" or "Light")) value.Theme = "System";

@@ -47,8 +47,8 @@
       </DockPanel>
     </Border>
     <ScrollViewer Grid.Row="1" x:Name="Home" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
-      <StackPanel Margin="24,0,24,10">
-        <DockPanel Height="74" Margin="3,0">
+      <StackPanel Margin="24,0,24,8">
+        <DockPanel Height="58" Margin="3,0">
           <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" Margin="10,0,0,0" VerticalAlignment="Center">
             <Ellipse Fill="{DynamicResource AccentBrush}" Width="7" Height="7"/>
             <TextBlock x:Name="SensorLabel" Margin="8,0,10,0" VerticalAlignment="Center" Foreground="{DynamicResource SecondaryBrush}"/>
@@ -85,23 +85,48 @@
             <local:FieldView x:Name="ThermalRow"/>
           </StackPanel>
         </Border>
-        <Border x:Name="ReapplyPanel" Style="{StaticResource Panel}" Margin="0,14,0,0" Padding="20,6,20,14">
+        <Border x:Name="ReapplyPanel" Style="{StaticResource Panel}" Margin="0,12,0,0" Padding="20,4,20,8">
+          <Border.Resources>
+            <DataTemplate x:Key="ReapplyLabel">
+              <TextBlock Text="{Binding}" TextWrapping="Wrap" Margin="0,0,8,0"/>
+            </DataTemplate>
+          </Border.Resources>
           <StackPanel>
             <DockPanel>
-              <ToggleButton x:Name="ReapplySwitch" DockPanel.Dock="Right" Style="{StaticResource Switch}"
-                            Click="SetReapply" AutomationProperties.Name="Reapply at sign-in"/>
-              <TextBlock Text="Reapply at sign-in" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="17"/>
+              <ToggleButton x:Name="ReapplySwitch" DockPanel.Dock="Right" Style="{StaticResource Switch}" MinHeight="36"
+                            Click="SetReapply" AutomationProperties.Name="{Binding Text, ElementName=ApplyAtSignInTitle}"/>
+              <TextBlock x:Name="ApplyAtSignInTitle" Text="Apply at sign-in" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="17"/>
             </DockPanel>
-            <CheckBox x:Name="ReapplyVoltage" Content="CPU voltage" Click="SetReapply"/>
-            <CheckBox x:Name="ReapplyTemperature" Content="Max CPU temperature" Click="SetReapply"/>
-            <TextBlock x:Name="ReapplyStatus" Style="{StaticResource Soft}" Visibility="Collapsed"
+            <ToggleButton x:Name="ReapplyVoltage" Style="{StaticResource Switch}" MinHeight="32"
+                          Content="CPU voltage" ContentTemplate="{StaticResource ReapplyLabel}" Click="SetReapply"/>
+            <ToggleButton x:Name="ReapplyTemperature" Style="{StaticResource Switch}" MinHeight="32"
+                          Content="Max CPU temperature" ContentTemplate="{StaticResource ReapplyLabel}" Click="SetReapply"/>
+            <ToggleButton x:Name="ShowSkipReminder" Style="{StaticResource Switch}" MinHeight="32"
+                          Content="Show reminder for skip (Hold Shift)" ContentTemplate="{StaticResource ReapplyLabel}"
+                          Click="ChangeSkipReminder" ToolTipService.ShowOnDisabled="True"
+                          ToolTip="Hold Shift for one second to skip, even when the reminder is off."/>
+            <DockPanel x:Name="ReapplyInterval" Margin="0,4,0,0">
+              <DockPanel.Style>
+                <Style TargetType="DockPanel">
+                  <Style.Triggers>
+                    <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".5"/></Trigger>
+                  </Style.Triggers>
+                </Style>
+              </DockPanel.Style>
+              <ComboBox x:Name="ReapplySeconds" DockPanel.Dock="Right" Width="120" Height="38"
+                        SelectionChanged="ChangeInterval" ToolTipService.ShowOnDisabled="True"
+                        AutomationProperties.Name="Reapply interval" AutomationProperties.HelpText="None applies only at sign-in."/>
+              <TextBlock x:Name="ReapplySecondsLabel" Text="Reapply every" VerticalAlignment="Center"
+                         TextWrapping="Wrap" Margin="0,0,8,0"/>
+            </DockPanel>
+            <TextBlock x:Name="ReapplyStatus" Style="{StaticResource Soft}" Visibility="Collapsed" Margin="0,5,0,0"
                        Foreground="{DynamicResource WarningBrush}" AutomationProperties.LiveSetting="Polite"/>
-            <TextBlock x:Name="ReapplyHelp" Style="{StaticResource Soft}" Margin="0,5,0,0"/>
+            <TextBlock x:Name="ReapplyHelp" Style="{StaticResource Soft}" Margin="0,5,0,0" Visibility="Collapsed"/>
           </StackPanel>
         </Border>
       </StackPanel>
     </ScrollViewer>
-    <Border x:Name="Footer" Grid.Row="2" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource BorderBrush}" Padding="24,14,24,16">
+    <Border x:Name="Footer" Grid.Row="2" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource BorderBrush}" Padding="24,10">
       <DockPanel>
         <Button x:Name="ApplyButton" DockPanel.Dock="Right" Style="{StaticResource Primary}" Height="36"
                 MinWidth="94" Padding="10,4" Content="Apply" Click="ApplyClick" IsEnabled="False"/>

@@ -96,7 +96,7 @@ internal static class StartupTask
             dynamic definition = Track(service.NewTask(0));
             dynamic info = Track(definition.RegistrationInfo);
             info.Source = Source;
-            info.Description = "Start UXTU Mini. CPU reapply requires separate approval in Mini.";
+            info.Description = "Start UXTU Mini. Applying CPU settings at sign-in requires separate approval in Mini.";
             dynamic principal = Track(definition.Principal);
             principal.UserId = sid;
             principal.LogonType = InteractiveToken;

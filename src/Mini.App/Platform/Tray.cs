@@ -10,7 +10,7 @@ using System.Windows.Threading;
 
 namespace UxtuMini.Platform;
 
-internal enum TrayReapplyStatus { Off, Enabled, Waiting, Applied, Accepted, UserSkipped, Skipped, Failed, Disabled, Check }
+internal enum TrayReapplyStatus { Off, Enabled, Waiting, Applied, Accepted, UserSkipped, Skipped, Failed, Disabled, Check, RepeatStopped }
 
 // Keep the tooltip through Explorer restarts. A warning is transient and
 // remains pending only until the shell accepts it or the user opens Mini.
@@ -25,16 +25,17 @@ internal sealed class TrayFeedback
     {
         var (label, warn) = status switch
         {
-            TrayReapplyStatus.Off => ("Sign-in reapply off", false),
-            TrayReapplyStatus.Enabled => ("Sign-in reapply enabled", false),
+            TrayReapplyStatus.Off => ("Apply at sign-in is off", false),
+            TrayReapplyStatus.Enabled => ("Apply at sign-in is on", false),
             TrayReapplyStatus.Waiting => ("Waiting for Windows desktop", false),
             TrayReapplyStatus.Applied => ("Applied at sign-in", false),
             TrayReapplyStatus.Accepted => ("Sent at sign-in · unverified", false),
-            TrayReapplyStatus.UserSkipped => ("You skipped sign-in reapply", false),
-            TrayReapplyStatus.Skipped => ("Sign-in reapply skipped", true),
-            TrayReapplyStatus.Failed => ("Sign-in reapply failed", true),
-            TrayReapplyStatus.Disabled => ("Sign-in reapply switched off", true),
+            TrayReapplyStatus.UserSkipped => ("You skipped this sign-in request", false),
+            TrayReapplyStatus.Skipped => ("Sign-in request skipped", true),
+            TrayReapplyStatus.Failed => ("Sign-in request failed", true),
+            TrayReapplyStatus.Disabled => ("Mini turned off Apply at sign-in", true),
             TrayReapplyStatus.Check => ("Check settings after resume", true),
+            TrayReapplyStatus.RepeatStopped => ("Periodic reapply stopped", true),
             _ => throw new ArgumentOutOfRangeException(nameof(status))
         };
         string tip = "UXTU Mini · " + label;

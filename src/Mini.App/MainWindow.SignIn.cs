@@ -22,11 +22,16 @@ internal sealed record SignInServices(Func<SignInEvidence?> Evidence, Func<bool>
     internal Func<bool> DesktopReady { get; init; } = static () => true;
     internal Func<CancellationToken, Task> WaitForNextCheck { get; init; } =
         static token => Task.Delay(TimeSpan.FromSeconds(1), token);
+    internal Func<CancellationToken, Action<string?>, Task<bool>> WaitForShift { get; init; } =
+        static (_, _) => Task.FromResult(false);
+    internal Func<int, CancellationToken, Task> WaitForRepeat { get; init; } =
+        static (seconds, token) => Task.Delay(TimeSpan.FromSeconds(seconds), token);
 
     internal static SignInServices Windows { get; } = new(SignInEvidence.Read, StartupTask.IsEnabled,
         SystemInfo.Diagnostics, (targets, token, unverified, skipped) =>
             SignInCountdown.RunAsync(targets, token, unverified, skipped))
-        { SetTaskEnabled = StartupTask.SetEnabled, DesktopReady = SignInCountdown.DesktopReady };
+        { SetTaskEnabled = StartupTask.SetEnabled, DesktopReady = SignInCountdown.DesktopReady,
+            WaitForShift = SignInCountdown.WaitForShiftAsync };
 }
 
 public partial class MainWindow
@@ -46,6 +51,7 @@ public partial class MainWindow
     private string? countdownReason;
     private void CancelCountdown(string reason)
     {
+        StopRepeating();
         if (countdown is not { IsCancellationRequested: false } current) return;
         countdownReason = reason;
         current.Cancel();
@@ -81,7 +87,7 @@ public partial class MainWindow
         tray?.SetReapplyStatus(TrayReapplyStatus.Check, message);
     }
 
-    private void ReportSignIn(SignInPlan plan, IReadOnlyList<OperationResult> results)
+    private void ReportSignIn(SignInPlan plan, IReadOnlyList<OperationResult> results, bool repeating)
     {
         if (plan.MatchesResults(plan.Targets, results))
         {
@@ -91,12 +97,19 @@ public partial class MainWindow
         bool unsent = SignInPlan.NothingSent(results);
         var first = results.FirstOrDefault(r => r.Status is Outcome.NotSent or Outcome.Unknown or Outcome.Failed);
         string reason = first?.Detail ?? "Check the last request in Mini.";
-        if (unsent && reason.StartsWith("Reapply is off.", StringComparison.Ordinal))
+        if (repeating)
+        {
+            string stopped = "Periodic reapply stopped. " + reason;
+            Notice(stopped);
+            tray?.SetReapplyStatus(TrayReapplyStatus.RepeatStopped, stopped);
+            return;
+        }
+        if (unsent && reason.StartsWith(SignInPlan.DisabledMessage, StringComparison.Ordinal))
         {
             ReapplyOff(reason);
             return;
         }
-        string message = unsent ? "Sign-in reapply skipped. " + reason : "Sign-in reapply stopped and is off. " + reason;
+        string message = unsent ? "Mini skipped the sign-in request. " + reason : "Apply at sign-in failed and is now off. " + reason;
         Notice(message);
         tray?.SetReapplyStatus(unsent ? TrayReapplyStatus.Skipped : TrayReapplyStatus.Failed, message);
     }
@@ -134,10 +147,11 @@ public partial class MainWindow
         }
         ResetButton.IsEnabled = unlocked && resetToken != null;
         ResetButton.ToolTip = resetToken == null ? resetBlockedReason ?? "No saved CPU settings to clear." :
-            "Clear Mini’s saved CPU settings and reapply choices, then restart Windows.";
+            "Clear Mini’s saved CPU values and sign-in selections, then restart Windows.";
         ReapplySwitch.IsEnabled = unlocked && (enabled || CanStartReapply(targets));
         ReapplyTemperature.IsEnabled = unlocked && enabled && (thermal || canEnable && targets.Temperature != null);
         ReapplyVoltage.IsEnabled = unlocked && enabled && (voltage || canEnable && (targets.Core != null || targets.Cache != null));
+        ReapplyInterval.IsEnabled = ShowSkipReminder.IsEnabled = unlocked && enabled;
         ReapplyTemperature.Content = "Max CPU temperature" + (targets.Temperature is int t ? $"   ·   {t} °C" : "");
         var offsets = SignInPlan.Describe(targets with { Temperature = null }, intel);
         ReapplyVoltage.Content = "CPU voltage" + (offsets.Length > 0 ? "   ·   " + offsets : "");
@@ -152,12 +166,11 @@ public partial class MainWindow
                 $"Choose Apply {limit} °C above before enabling temperature here." :
             eligible.Inexact ? "Mini can’t reproduce the current voltage exactly. Apply a supported offset first." :
             eligible.FromReadback ? "Voltage is read from the CPU. Select it only if you’ve tested these offsets." :
-            !available ? "Apply the values you want to reapply first." :
+            !available ? "Apply your values manually before selecting them here." :
             choosingReapply && active == null ? "Mini will start with Windows. Select only values you’ve tested for stability." :
-            PausedTargets != null ? "Reapply is paused. Turn the switch on to resume the selected values." :
-            enabled && !voltage && ReapplyVoltage.IsEnabled ? "Select voltage only after testing its stability. You have 10 seconds to skip reapply." :
-            "Only selected values are reapplied. You have 10 seconds to choose Skip or hold Shift." +
-                (intel ? "" : " AMD cannot verify the result.");
+            PausedTargets != null ? "Turn this back on to use the selected values at your next sign-in." :
+            enabled && !voltage && ReapplyVoltage.IsEnabled ? "Select voltage only after testing its stability." : "";
+        ReapplyHelp.Visibility = ShowIf(ReapplyHelp.Text.Length > 0);
         ReapplyStatus.Visibility = Visibility.Collapsed;
         SignIn.IsEnabled = !checkingStartup && !updatingReapply && !busy && (simulated || schedulerAvailable);
     }
@@ -181,7 +194,7 @@ public partial class MainWindow
             return;
         }
 
-        CancelCountdown("Reapply settings changed.");
+        CancelCountdown("Sign-in settings changed.");
         int generation = powerGeneration;
         bool canAdd = StartupReady && !DiscardButton.IsEnabled;
         bool refreshOnFailure = false;
@@ -235,13 +248,14 @@ public partial class MainWindow
                 if (master && journal.PausedFor(cpu) != selected)
                     throw new InvalidOperationException("The saved selection changed. Check again.");
                 if (!signInServices.TaskEnabled() || driverCheck() != DriverState.Ready)
-                    throw new InvalidOperationException("Check startup and PawnIO before enabling reapply.");
+                    throw new InvalidOperationException("Check startup and PawnIO before enabling Apply at sign-in.");
                 if (!simulated && SystemInfo.Conflict() is string conflict) throw new InvalidOperationException(conflict);
                 var caps = fromReadback ? device.Probe() : device.ProbeFor(selected);
                 var evidence = signInServices.Evidence();
                 var diagnostics = signInServices.Diagnostics();
                 if (generation != powerGeneration) throw new InvalidOperationException("Power changed. Check again.");
-                return SignInPlan.Approve(journal, cpu, selected, caps, evidence, diagnostics.Bios, fromReadback);
+                return SignInPlan.Approve(journal, cpu, selected, caps, evidence, diagnostics.Bios, fromReadback,
+                    prefs.ReapplySeconds);
             }
 
             // Reducing or pausing a selection never needs a sensor or driver.
@@ -270,7 +284,7 @@ public partial class MainWindow
 
     private async Task DisableReapplyAsync()
     {
-        CancelCountdown("Reapply was disabled.");
+        CancelCountdown(SignInPlan.DisabledMessage);
         resetToken = await WithJournal(() =>
         {
             if (journal.BlockReason() != null) return null;
@@ -372,23 +386,26 @@ public partial class MainWindow
             bool Interrupted() => token.IsCancellationRequested || busy || suspended || Stopping || DiscardButton.IsEnabled;
             string? reason = null;
             var summary = SignInPlan.Describe(plan.Targets, intel);
-            bool proceed = !Interrupted() &&
-                await signInServices.Countdown(summary, token, plan.Unverified, cause => reason = cause);
+            if (plan.ReapplySeconds > 0) summary += $"  ·  Reapply every {plan.ReapplySeconds} s";
+            bool proceed = !Interrupted() && (prefs.ShowSkipReminder
+                ? await signInServices.Countdown(summary, token, plan.Unverified, cause => reason = cause)
+                : await signInServices.WaitForShift(token, cause => reason = cause));
             if (!proceed || Interrupted())
             {
                 if (Stopping || countdown != source) return;
                 if (Interrupted()) reason = countdownReason ?? "Mini was interrupted.";
-                string message = reason == null ? "You skipped sign-in reapply." : "Skipped sign-in reapply. " + reason;
+                string message = reason == null ? "You skipped this sign-in request." : "Mini skipped the sign-in request. " + reason;
                 Notice(message);
                 tray?.SetReapplyStatus(reason == null ? TrayReapplyStatus.UserSkipped : TrayReapplyStatus.Skipped, message);
                 return;
             }
-            await SubmitAsync(plan.Targets, plan, token);
+            if (await SubmitAsync(plan.Targets, plan, token) && !token.IsCancellationRequested)
+                StartRepeating(plan);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
             if (Stopping || countdown != source) return;
-            string message = "Skipped sign-in reapply. " + (countdownReason ?? "Mini was interrupted.");
+            string message = "Mini skipped the sign-in request. " + (countdownReason ?? "Mini was interrupted.");
             Notice(message);
             tray?.SetReapplyStatus(TrayReapplyStatus.Skipped, message);
         }
@@ -397,10 +414,10 @@ public partial class MainWindow
             if (Stopping || countdown != source) return;
             approval = currentApproval;
             ShowReapply();
-            if (approval == null && ex.Message.StartsWith("Reapply is off.", StringComparison.Ordinal)) ReapplyOff(ex.Message);
+            if (approval == null && ex.Message.StartsWith(SignInPlan.DisabledMessage, StringComparison.Ordinal)) ReapplyOff(ex.Message);
             else
             {
-                Notice("Sign-in reapply skipped. " + ex.Message);
+                Notice("Mini skipped the sign-in request. " + ex.Message);
                 tray?.SetReapplyStatus(TrayReapplyStatus.Skipped, ex.Message);
             }
         }
@@ -414,8 +431,8 @@ public partial class MainWindow
         }
     }
 
-    private IReadOnlyList<OperationResult> ApplyAtSignIn(SignInPlan plan, PlatformDiagnostics info,
-        DriverState startupDriver, Func<bool> allowed)
+    private IReadOnlyList<OperationResult>? ApplyAtSignIn(SignInPlan plan, PlatformDiagnostics info,
+        DriverState startupDriver, Func<bool> allowed, bool repeating)
     {
         if (journal.BlockReason() is string block) throw new InvalidOperationException(block);
         if (journal.ApprovedFor(cpu) != plan) throw new InvalidOperationException("Sign-in settings changed.");
@@ -427,11 +444,16 @@ public partial class MainWindow
         if (reason != null)
         {
             journal.SetApproval(cpu, null);
-            throw new InvalidOperationException("Reapply is off. " + reason);
+            throw new InvalidOperationException(SignInPlan.DisabledMessage + " " + reason);
         }
         if (!allowed()) throw new InvalidOperationException("Cancelled before dispatch.");
         if (startupDriver != DriverState.Ready)
             throw new InvalidOperationException(startupDriver.Describe());
+        if (repeating && intel)
+        {
+            if (!simulated && SystemInfo.Conflict() is string conflict) throw new InvalidOperationException(conflict);
+            if (AlreadyApplied(plan.Targets, device.ProbeFor(plan.Targets))) return null;
+        }
         return journal.DispatchApproved(cpu, plan, () => session.Execute(plan.Targets, allowed));
     }
 }

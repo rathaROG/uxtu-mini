@@ -151,7 +151,7 @@ internal static class PatchCases
         window.HandlePowerChangeAsync(PowerModes.Suspend).GetAwaiter().GetResult();
         window.HandlePowerChangeAsync(PowerModes.Resume).GetAwaiter().GetResult();
         Check(writes == before + 3 && window.ApplyButton.IsEnabled && j.ApprovedFor(cpu)?.Revision == plan.Revision,
-            "Wake after sign-in reapply performs no automatic dispatch");
+            "Waking after Mini applies settings at sign-in performs no automatic dispatch");
         window.ApplyDraftAsync().GetAwaiter().GetResult();
         Check(writes == before + 6 && j.ApprovedFor(cpu)?.Revision == plan.Revision &&
             window.ReapplyTemperature.IsChecked == true && window.ReapplyVoltage.IsChecked == true,

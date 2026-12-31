@@ -68,6 +68,7 @@ public partial class MainWindow : Window
         session = new(device, cpu, journal, simulated ? () => null : SystemInfo.Conflict);
         prefs = preferences;
         InitializeComponent();
+        InitializeReapplyOptions();
         BuildLabel.Text = OperationReport.Version;
         CpuName.Text = Regex.Replace(cpu.Name.Replace("(R)", "").Replace("(TM)", "").Replace("(tm)", ""),
             @"(\s+\d+-Core Processor|\s+CPU\b|\s+@|\s+(?:with|w/)\s+Radeon).*", "", RegexOptions.IgnoreCase).Trim();
@@ -125,6 +126,7 @@ public partial class MainWindow : Window
             return;
         }
         if (closed) return;
+        StopRepeating();
         var pending = countdown;
         countdown = null;
         pending?.Cancel();
@@ -378,11 +380,16 @@ public partial class MainWindow : Window
         mailboxDetails = OperationReport.DescribeProbe(caps);
         if (SettingsPane.Visibility == Visibility.Visible) _ = LoadDeviceDetailsAsync();
         approval = approved;
+        if (approved != null && approved.ReapplySeconds != prefs.ReapplySeconds)
+        {
+            prefs.ReapplySeconds = approved.ReapplySeconds;
+            RefreshReapplySeconds();
+        }
         pausedReapply = paused;
         eligible = choices;
         if (approval != null || paused != null || resumed || controlsUnavailable || choices.Targets == new TuneRequest())
             choosingReapply = false;
-        if (approvalProblem != null) ReapplyOff("Reapply is off. " + approvalProblem);
+        if (approvalProblem != null) ReapplyOff(SignInPlan.DisabledMessage + " " + approvalProblem);
         else if (!startupLaunch && !initialTrayStatus && tray != null)
             tray.SetReapplyStatus(approved == null ? TrayReapplyStatus.Off : TrayReapplyStatus.Enabled);
         if (tray != null) initialTrayStatus = true;
@@ -393,7 +400,7 @@ public partial class MainWindow : Window
             ? $"Mini couldn’t confirm the request for {SignInPlan.Describe(interrupted, intel)}. Review voltage before trying again."
             : legacyVoltageReview
                 ? "The older version didn’t record which Windows session applied the offset. Enter and test voltage again after the upgrade."
-                : "Mini couldn’t verify the shutdown after an undervolt. Enter the affected offsets manually and test them before enabling sign-in reapply.";
+                : "Mini couldn’t verify the shutdown after an undervolt. Enter the affected offsets manually and test them before selecting them for sign-in.";
 
         // AMD has no readback. Only this instance knows what it sent since wake.
         var recent = intel ? last : new TuneRequest(
@@ -595,22 +602,23 @@ public partial class MainWindow : Window
         if (voltageNeedsReview && (request.Core < 0 || request.Cache < 0)) lines.Add(VoltageWarning.Text);
         if (request.Core == 0 || request.Cache == 0) lines.Add("Zero may differ from your BIOS settings.");
         if (approval != null && !approval.CoversManual(request))
-            lines.Add("This change turns off sign-in reapply.");
+            lines.Add("This change turns off Apply at sign-in.");
         lines.Add("\nSave your work first. CPU changes can cause crashes or data loss. Exiting Mini leaves applied values in place.");
         lines.Add("\nContinue with this request?");
         return MessageBox.Show(this, string.Join("\n", lines), "Confirm CPU changes",
             MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel) == MessageBoxResult.OK;
     }
 
-    private async Task SubmitAsync(TuneRequest request, SignInPlan? plan = null, CancellationToken token = default)
+    private async Task<bool> SubmitAsync(TuneRequest request, SignInPlan? plan = null,
+        CancellationToken token = default, bool repeating = false)
     {
         int generation = powerGeneration;
         if (plan == null) CancelCountdown("A manual request was started.");
-        if (busy || Stopping || suspended || (plan == null && !Confirm(request))) return;
-        if (Stopping || generation != powerGeneration || token.IsCancellationRequested) return;
-        Notice(null);
-        Busy(true, "Applying…");
-        IReadOnlyList<OperationResult> results;
+        if (busy || Stopping || suspended || (plan == null && !Confirm(request))) return false;
+        if (Stopping || generation != powerGeneration || token.IsCancellationRequested) return false;
+        if (!repeating) Notice(null);
+        Busy(true, repeating ? "Checking settings…" : "Applying…");
+        IReadOnlyList<OperationResult>? results;
         var driver = DriverStatus.Text;
         var route = capabilities?.Platform ?? (intel ? "Intel" : "AMD");
         var timestamp = DateTimeOffset.UtcNow;
@@ -626,7 +634,7 @@ public partial class MainWindow : Window
                     diagnostics = signInServices!.Diagnostics();
                     var startupDriver = driverCheck();
                     driver = startupDriver.Describe();
-                    return ApplyAtSignIn(plan, diagnostics, startupDriver, Allowed);
+                    return ApplyAtSignIn(plan, diagnostics, startupDriver, Allowed, repeating);
                 }
                 if (signInServices != null) diagnostics = signInServices.Diagnostics();
                 journal.ManualBios = signInServices == null ? null : diagnostics.Bios;
@@ -634,10 +642,19 @@ public partial class MainWindow : Window
             });
         }
         catch (Exception ex) { results = [new("CPU", Outcome.NotSent, ex.Message)]; }
+        if (results == null)
+        {
+            // Exact Intel readback. Nothing was dispatched or journalled.
+            Busy(false);
+            if (recheckPending && !suspended) await RefreshAsync();
+            return !Stopping && generation == powerGeneration && !token.IsCancellationRequested;
+        }
         previousRequest = null;
         report = new(timestamp, cpu, route, diagnostics, driver, request, results) { AtSignIn = plan != null };
         string? warning = null;
-        if (!simulated)
+        // Avoid filling the bounded diagnostic log with identical successful
+        // repeats. Every actual dispatch still uses the protected write journal.
+        if (!simulated && (!repeating || !plan!.MatchesResults(request, results)))
         {
             try
             {
@@ -645,8 +662,8 @@ public partial class MainWindow : Window
             }
             catch (Exception) { warning = "Could not save this report. See Device details in Settings."; }
         }
-        if (closed) return;
-        if (plan != null) ReportSignIn(plan, results);
+        if (closed) return false;
+        if (plan != null) ReportSignIn(plan, results, repeating);
         if (!SignInPlan.NothingSent(results)) choosingReapply = false;
         if (generation == powerGeneration)
         {
@@ -667,6 +684,8 @@ public partial class MainWindow : Window
         await RefreshAsync(keepEdits: plan == null && SignInPlan.NothingSent(results));
         if (plan == null && !closed && !suspended && generation == powerGeneration)
             tray?.SetReapplyStatus(approval == null ? TrayReapplyStatus.Off : TrayReapplyStatus.Enabled);
+        return plan != null && !Stopping && !suspended && generation == powerGeneration &&
+            !token.IsCancellationRequested && approval == plan && plan.MatchesResults(request, results);
     }
 
 

@@ -24,6 +24,7 @@ internal sealed record OperationReport(DateTimeOffset Time, CpuIdentity Cpu, str
     PlatformDiagnostics SystemInfo, string Driver, TuneRequest? Request, IReadOnlyList<OperationResult> Results)
 {
     internal static string Version => typeof(OperationReport).Assembly.GetName().Version!.ToString(3);
+    internal const string SignInSource = "Apply at sign-in";
 
     public string Build { get; init; } = Version;
     public bool AtSignIn { get; init; }
@@ -72,7 +73,7 @@ internal sealed record OperationReport(DateTimeOffset Time, CpuIdentity Cpu, str
     internal static string AppendRequest(StringBuilder text, TuneRequest? request,
         IReadOnlyList<OperationResult> results, bool atSignIn, bool intel)
     {
-        if (atSignIn) text.AppendLine("Sign-in reapply");
+        if (atSignIn) text.AppendLine(SignInSource);
         if (request == null) text.AppendLine("Restore previous");
         if (request?.Temperature is int temperature) text.AppendLine($"Target {temperature} °C");
         if (request?.Core is int core) text.AppendLine($"Core {core} " + (intel ? "mV" : "steps"));

@@ -23,8 +23,10 @@ internal static class TrayStatusCases
             item.Update(status, "Boot changed.", hidden: true);
             Check(tips.Add(item.Tip) && item.Tip.StartsWith("UXTU Mini") && item.Tip.Length < 64,
                 $"distinct tooltip fits balloon title for {status}");
+            if (status is TrayReapplyStatus.Off or TrayReapplyStatus.Enabled or TrayReapplyStatus.Disabled)
+                Check(item.Tip.Contains("Apply at sign-in"), $"tray status names the sign-in switch for {status}");
             bool warning = status is TrayReapplyStatus.Skipped or TrayReapplyStatus.Failed or
-                TrayReapplyStatus.Disabled or TrayReapplyStatus.Check;
+                TrayReapplyStatus.Disabled or TrayReapplyStatus.Check or TrayReapplyStatus.RepeatStopped;
             Check(item.Warning(true) == (warning ? "Boot changed." : null), $"only hidden problems notify for {status}");
             Check(item.Warning(false) == null && item.Warning(true) == null,
                 $"opening Mini cancels a pending warning for {status}");

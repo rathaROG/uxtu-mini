@@ -61,6 +61,52 @@ internal static class CountdownCases
         var interrupted = Advance(3000);
         Check(interrupted.Sample(4200, false, false) == false && interrupted.Sample(11200, true, true) == false &&
             interrupted.SkipReason == covered.SkipReason, "A late Shift cannot hide the earlier visibility failure");
+
+        // The quiet path samples simulated input and a virtual clock. Its last
+        // desktop check must run even between regular one-second session checks.
+        bool Quiet(string scenario, out int ms)
+        {
+            using var cancel = new CancellationTokenSource();
+            int now = 0;
+            reasons.Clear();
+            var decision = SignInCountdown.WaitForShiftAsync(cancel.Token, reasons.Add, () => now,
+                checkSession => scenario switch
+                {
+                    "desktop" => now < 300,
+                    "locked" => !checkSession || now < 10_000,
+                    "error" => throw new InvalidOperationException("Simulated desktop failure"),
+                    _ => true
+                },
+                () => scenario switch
+                {
+                    "hold" => now >= 100,
+                    "tap" => now == 100,
+                    "expiry" => now >= 10_000,
+                    _ => false
+                },
+                token =>
+                {
+                    now += scenario switch { "stall" => 501, "locked" => 120, _ => 100 };
+                    if (scenario == "cancel") cancel.Cancel();
+                    return token.IsCancellationRequested ? Task.FromCanceled(token) : Task.CompletedTask;
+                });
+            if (!decision.IsCompleted) throw new InvalidOperationException("The virtual clock should finish synchronously.");
+            ms = now;
+            return decision.Result;
+        }
+
+        Check(Quiet("tap", out int ms) && ms == 10_000 && reasons.Count == 0,
+            "Hiding the reminder keeps the full ten seconds and ignores a Shift tap");
+        Check(!Quiet("hold", out ms) && ms == 1100 && reasons is [null],
+            "One second of Shift skips without a reminder or a warning");
+        Check(!Quiet("expiry", out ms) && ms == 10_000 && reasons is [null],
+            "Shift at expiry vetoes a quiet reapply");
+        Check(!Quiet("desktop", out ms) && ms == 300 && reasons is [not null] &&
+            !Quiet("locked", out ms) && ms == 10_080 && reasons is [not null],
+            "Quiet countdown checks desktop every tick and session at expiry");
+        foreach (string failure in new[] { "cancel", "stall", "error" })
+            Check(!Quiet(failure, out ms) && ms < 1000 && reasons is [not null],
+                $"Quiet countdown stops with one explanation on {failure}");
         return checks;
     }
 }

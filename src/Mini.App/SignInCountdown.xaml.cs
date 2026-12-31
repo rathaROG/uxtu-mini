@@ -62,6 +62,56 @@ internal partial class SignInCountdown : Window
         return apply;
     }
 
+    // With the reminder off, leave the same ten seconds to hold Shift without
+    // creating a window. The input desktop must remain active throughout.
+    internal static Task<bool> WaitForShiftAsync(CancellationToken token, Action<string?> recordSkip)
+    {
+        var elapsed = Stopwatch.StartNew();
+        return WaitForShiftAsync(token, recordSkip, () => elapsed.ElapsedMilliseconds,
+            checkSession => Application.Current is { } app && app.Dispatcher.CheckAccess() &&
+                !app.Dispatcher.HasShutdownStarted && Environment.UserInteractive && HasInputDesktop() &&
+                (!checkSession || SessionUnlocked() && HasInputDesktop()),
+            static () => GetAsyncKeyState(0x10) < 0, static cancellation => Task.Delay(20, cancellation));
+    }
+
+    internal static async Task<bool> WaitForShiftAsync(CancellationToken token, Action<string?> recordSkip,
+        Func<long> milliseconds, Func<bool, bool> desktopReady, Func<bool> shiftDown, Func<CancellationToken, Task> nextTick)
+    {
+        var clock = new CountdownClock();
+        long nextSessionCheck = 0;
+        string? reason = Cancelled;
+        try
+        {
+            while (!token.IsCancellationRequested)
+            {
+                long now = milliseconds();
+                bool checkSession = now >= nextSessionCheck || clock.Due(now);
+                if (!desktopReady(checkSession)) { reason = DesktopChanged; break; }
+                if (checkSession)
+                {
+                    now = milliseconds();
+                    nextSessionCheck = now + 1000;
+                }
+                if (clock.Sample(now, true, shiftDown()) is bool apply)
+                {
+                    if (token.IsCancellationRequested) break;
+                    if (apply) return true;
+                    reason = clock.SkipReason == null ? null : "The ten-second wait for Shift was interrupted.";
+                    break;
+                }
+                await nextTick(token);
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            Trace.WriteLine(ex.Message);
+            reason = "Mini could not verify the sign-in countdown.";
+        }
+        recordSkip(reason);
+        return false;
+    }
+
     private SignInCountdown(string targets, CancellationToken token, bool unverified)
     {
         InitializeComponent();

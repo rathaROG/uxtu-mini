@@ -290,7 +290,7 @@ internal sealed class SessionJournal(Func<string>? path, Func<string> boot, Func
         if (previous is not { State: "Complete" } entry || entry.Identity != cpu || entry.User != user())
             throw new InvalidOperationException("The saved request has changed. Check CPU controls again.");
         if (plan != null && (plan.Targets.Core != null || plan.Targets.Cache != null) && VoltageNeedsReview(cpu))
-            throw new InvalidOperationException("Apply the voltage manually before enabling sign-in reapply.");
+            throw new InvalidOperationException("Apply the voltage manually before selecting it for sign-in.");
         // A same-boot approval can anchor a prior version's confirmed dispatch.
         var last = LastFor(cpu);
         var saved = SavedFor(cpu);

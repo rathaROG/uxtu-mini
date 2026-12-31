@@ -12,6 +12,12 @@ internal sealed record ReapplyChoices(TuneRequest Targets, bool FromReadback = f
 internal sealed record SignInPlan(Guid Revision, string Build, string Bios, TuneRequest Targets,
     string Boot, string Logon, bool Unverified, string Marker, int ReleaseSeries = 0)
 {
+    // Older approvals authorize one sign-in request. A preferences file alone
+    // cannot expand that approval to recurring writes.
+    public int ReapplySeconds { get; init; }
+    internal static ReadOnlySpan<int> RepeatIntervals => [0, 5, 10, 30, 60];
+    internal const string DisabledMessage = "Apply at sign-in is off.";
+
     // The original private builds omitted ReleaseSeries. Pin their compatibility
     // range so future releases reusing those numbers still obey the running version.
     private const int CurrentSeries = 1;
@@ -79,14 +85,15 @@ internal sealed record SignInPlan(Guid Revision, string Build, string Bios, Tune
     }
 
     internal static SignInPlan Approve(SessionJournal journal, CpuIdentity cpu, TuneRequest requested,
-        Capabilities controls, SignInEvidence? now, string bios, bool fromReadback = false)
+        Capabilities controls, SignInEvidence? now, string bios, bool fromReadback = false, int reapplySeconds = 0)
     {
+        if (!RepeatIntervals.Contains(reapplySeconds)) throw new ArgumentOutOfRangeException(nameof(reapplySeconds));
         if (now == null || string.IsNullOrWhiteSpace(bios) || bios == "unknown")
-            throw new InvalidOperationException("Windows session or BIOS information is unavailable. Reapply stays off.");
+            throw new InvalidOperationException("Windows session or BIOS information is unavailable. Apply at sign-in stays off.");
         journal.CheckShutdown(cpu, () => now);
         if ((requested.Core != null || requested.Cache != null) &&
             (journal.VoltageNeedsReview(cpu) || fromReadback && !now.Clean))
-            throw new InvalidOperationException("The last shutdown could not be verified. Apply voltage manually before enabling reapply.");
+            throw new InvalidOperationException("The last shutdown could not be verified. Apply voltage manually before selecting it for sign-in.");
         if (fromReadback)
         {
             // Rebuild from a fresh probe under the writer lock after consent.
@@ -97,11 +104,11 @@ internal sealed record SignInPlan(Guid Revision, string Build, string Bios, Tune
                 throw new InvalidOperationException("The readback changed. Review the current values and try again.");
         }
         else if (!journal.CanReapply(cpu) || !Matches(journal.SavedFor(cpu), requested))
-            throw new InvalidOperationException("Apply these values manually first, then enable sign-in reapply.");
+            throw new InvalidOperationException("Apply these values manually before selecting them for sign-in.");
         TuningSession.Validate(controls, requested);
         bool intel = cpu.Vendor == "GenuineIntel";
         var plan = new SignInPlan(Guid.NewGuid(), OperationReport.Version, bios, requested, now.Boot, now.Logon,
-            !intel, journal.MarkBoot(), CurrentSeries);
+            !intel, journal.MarkBoot(), CurrentSeries) { ReapplySeconds = reapplySeconds };
         if (fromReadback) journal.RememberOffsets(cpu, plan);
         else journal.SetApproval(cpu, plan);
         return plan;
@@ -124,8 +131,9 @@ internal sealed record SignInPlan(Guid Revision, string Build, string Bios, Tune
     internal string? ApprovalProblem(SessionJournal journal, CpuIdentity cpu)
     {
         if (!CompatibleBuild())
-            return "This version of Mini can’t use the saved approval. Select your reapply values again.";
-        if (Revision == Guid.Empty || string.IsNullOrWhiteSpace(Bios) || Bios == "unknown" ||
+            return "This version of Mini can’t use the saved approval. Select your values again under Apply at sign-in.";
+        if (Revision == Guid.Empty || !RepeatIntervals.Contains(ReapplySeconds) ||
+            string.IsNullOrWhiteSpace(Bios) || Bios == "unknown" ||
             string.IsNullOrWhiteSpace(Boot) || string.IsNullOrWhiteSpace(Logon) || string.IsNullOrWhiteSpace(Marker) ||
             Unverified != (cpu.Vendor != "GenuineIntel") || journal.ApprovedFor(cpu) != this ||
             Targets == null || !journal.CanReapply(cpu) || !Matches(journal.SavedFor(cpu), Targets))
@@ -154,7 +162,7 @@ internal sealed record SignInPlan(Guid Revision, string Build, string Bios, Tune
             Bios != bios || string.IsNullOrWhiteSpace(bios) || bios == "unknown" ? "The BIOS changed or is unavailable." : null;
         if (reason == null) return;
         journal.SetApproval(cpu, null);
-        throw new InvalidOperationException("Reapply is off. " + reason);
+        throw new InvalidOperationException(DisabledMessage + " " + reason);
     }
 
     // Reserve under the writer lock before waiting on sensors, Task Scheduler
@@ -172,7 +180,7 @@ internal sealed record SignInPlan(Guid Revision, string Build, string Bios, Tune
         if (reason != null || now == null)
         {
             journal.SetApproval(cpu, null);
-            throw new InvalidOperationException("Reapply is off. " + reason);
+            throw new InvalidOperationException(DisabledMessage + " " + reason);
         }
         if (plan.Boot == now.Boot && plan.Logon == now.Logon) return null;
         var claimed = plan with { Boot = now.Boot, Logon = now.Logon, Marker = journal.MarkBoot() };

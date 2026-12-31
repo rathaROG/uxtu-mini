@@ -81,6 +81,8 @@ internal static class Program
         checks += ApprovalUpgradeCases.Run();
         checks += ReadbackCases.Run();
         IntelReopenCases.Run();
+        ReapplyOptionsCases.Run();
+        PeriodicReapplyCases.Run();
         checks += ReportDetailsCases.Run();
         checks += ResetJournalCases.Run();
         checks += ResetRestartCases.Run();
@@ -1740,7 +1742,7 @@ internal static class Program
     private static void EnableReapply(MainWindow window)
     {
         Check(window.Home.Visibility == Visibility.Visible && window.ReapplyPanel.Visibility == Visibility.Visible,
-            "Sign-in reapply is available on the home screen");
+            "Apply at sign-in is available on the home screen");
         if (window.ReapplySwitch.IsChecked != true) Set(window.ReapplySwitch, true);
         Check(window.ReapplySwitch.IsChecked == true, "Reapply switch stays on");
     }
@@ -1953,7 +1955,7 @@ internal static class Program
             Set(w.ReapplyVoltage, false);
             Check(w.ReapplyTemperature.IsChecked == false && w.ReapplySwitch.IsChecked == true &&
                 w.SignIn.IsChecked == true && taskChanges is [true] && journal.ApprovedFor(cpu) == null,
-                "Clearing the last checkbox keeps the master and Windows startup on with nothing authorized");
+                "Turning off the last target switch keeps the master and Windows startup on with nothing authorized");
             Set(w.ReapplySwitch, false);
             Check(w.ReapplySwitch.IsChecked == false && w.SignIn.IsChecked == true && taskChanges is [true] &&
                 !w.ReapplyTemperature.IsEnabled && !w.ReapplyVoltage.IsEnabled,

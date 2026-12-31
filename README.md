@@ -1,10 +1,10 @@
 # UXTU Mini 0.1.1
 
-UXTU Mini is a Windows x64 app for setting a CPU voltage offset and a maximum CPU temperature. You can use either control independently, reapply tested settings at sign-in, and display performance readings over a game. The overlay also works on systems where CPU tuning is unavailable.
+UXTU Mini is a Windows x64 app for setting a CPU voltage offset and a maximum CPU temperature. You can use either control independently, apply tested settings at sign-in, and display performance readings over a game. The overlay also works on systems where CPU tuning is unavailable.
 
 **Save your work before tuning.** An unstable offset can cause a crash or data loss. Mini checks requests and firmware responses, but it cannot tell you whether an offset is stable. This build has been tested offline with simulated hardware.
 
-[Installation](#install-and-start) · [CPU controls](#set-a-temperature-or-voltage) · [Reset](#saved-values-and-reset) · [Sign-in](#reapply-at-sign-in) · [Game overlay](#game-overlay) · [Troubleshooting](#settings-and-troubleshooting) · [Uninstall](#uninstall) · [Source](#build-from-source)
+[Installation](#install-and-start) · [CPU controls](#set-a-temperature-or-voltage) · [Reset](#saved-values-and-reset) · [Sign-in](#apply-at-sign-in) · [Game overlay](#game-overlay) · [Troubleshooting](#settings-and-troubleshooting) · [Uninstall](#uninstall) · [Source](#build-from-source)
 
 ## Install and start
 
@@ -61,25 +61,41 @@ Mini keeps one protected CPU record for the machine. Only the matching CPU and W
 
 When there are no pending edits, **Apply saved** offers eligible saved values that may need restoring. If only temperature needs restoring, the button shows the target, such as **Apply 80 °C**. AMD targets can be offered again after opening Mini or waking the computer. Check the confirmation before sending them. To request a zero voltage offset, enter `0` manually and choose **Apply**.
 
-**Reset** becomes available when Mini has a matching CPU record to clear. **Reboot and reset** clears saved CPU values, pending edits and active or paused reapply choices for this CPU and account. It then asks Windows to restart. Mini sends no CPU command during Reset. Firmware initializes the CPU using its configured settings. Mini cannot infer the motherboard’s factory defaults.
+**Reset** becomes available when Mini has a matching CPU record to clear. **Reboot and reset** clears saved CPU values, pending edits and active or paused sign-in selections for this CPU and account. It then asks Windows to restart. Mini sends no CPU command during Reset. Firmware initializes the CPU using its configured settings. Mini cannot infer the motherboard’s factory defaults.
 
-Reset leaves the BIOS, Windows startup preference, overlay settings and reports intact. If Mini cannot clear the record, it skips the restart. If Windows declines to restart, reapply stays off and you can restart manually. After an interrupted write, Mini must verify a new Windows boot before Reset can clear the warning.
+Reset leaves the BIOS, Windows startup preference, overlay settings and reports intact. If Mini cannot clear the record, it skips the restart. If Windows declines to restart, **Apply at sign-in** stays off and you can restart manually. After an interrupted write, Mini must verify a new Windows boot before Reset can clear the warning.
 
-## Reapply at sign-in
+## Apply at sign-in
 
-Automatic tuning starts off. Enable it only for values you have tested for stability.
+**Apply at sign-in** is off by default. Turn it on only for values you have tested for stability. Mini applies the selected values once when you sign in to Windows. **Reapply every** controls whether Mini repeats them afterward.
 
 1. Apply the values manually and check the results.
-2. Turn on **Reapply at sign-in** below the sliders. Mini also enables **Start at Windows sign-in**.
-3. Select **CPU voltage**, **Max CPU temperature**, or both. Each checkbox saves its own choice immediately. With neither selected, Mini starts without sending any CPU settings. The empty switch returns to off next launch.
+2. Turn on **Apply at sign-in** below the sliders. Mini also enables **Start at Windows sign-in**.
+3. Switch on **CPU voltage**, **Max CPU temperature**, or both. Mini saves each selection immediately. If you leave both off, Mini sends no CPU settings and the main switch returns to off on the next launch.
+4. Leave **Show reminder for skip (Hold Shift)** on to see the countdown, or turn it off to hide the popup. You can still hold **Shift** to skip.
+5. Leave **Reapply every** at **None** (the default) to apply once. Choose **5 seconds**, **10 seconds**, **30 seconds** or **60 seconds** to repeat. The first interval starts only after Mini successfully applies the selected values at sign-in. Opening Mini manually never starts repeats.
 
-Turning the master switch off pauses reapply and remembers your choices. Turning it back on resumes matching choices. The two checkboxes never change Windows startup. To stop Mini starting with Windows, turn off **Settings → Start at Windows sign-in**. This clears active or paused reapply choices.
+If a switch is unavailable, apply or discard pending edits and read the hint below the choices. On Intel, Mini can also offer an existing negative offset that it can read and reproduce exactly when saved offsets are missing. Check which domains and numbers are listed before selecting voltage. On AMD, selecting a setting authorizes Mini to send the acknowledged target again even though readback is unavailable.
 
-If a checkbox is unavailable, apply or discard pending edits and read the hint below the choices. On Intel, Mini can also offer an existing negative offset that it can read and reproduce exactly when saved offsets are missing. Check which domains and numbers are listed before selecting voltage. On AMD, selecting a setting authorizes Mini to send the acknowledged target again even though readback is unavailable.
+### Skip this sign-in
 
-At sign-in, Mini waits for your desktop to unlock. The **10-second countdown** begins when the prompt and **Skip** button are visible. Choose **Skip** or hold **Shift** for one second to cancel this sign-in. Closing the main window to the tray keeps the countdown running. Exiting, editing a CPU value, changing reapply or startup, choosing **Check again**, suspending or locking the desktop during the countdown cancels the attempt. Mini does not retry in the same logon or automatically reapply on wake.
+Mini waits for your desktop to unlock. With the reminder on, the **10-second countdown** starts once the popup and **Skip** button are visible. Choose **Skip** or hold **Shift** for one second to cancel both the initial request and all repeats for this sign-in. With the reminder off, you have the same ten seconds to hold **Shift**. Locking the desktop or changing the reminder during the countdown cancels the attempt.
 
-The tray status shows the outcome. A temporary conflict can skip one sign-in. A BIOS version change, missed startup, unverifiable shutdown, partial write or failed request can turn reapply off. Applying a different value, adding an unapproved setting or requesting a zero offset clears approval. Repeating an approved nonzero setting successfully keeps the selection.
+### Change or stop repeats
+
+Repeats run while Mini is open, including in the tray. Mini checks the approved settings before each repeat. Intel skips writes when every selected value already matches exactly. AMD sends the selected values again because readback is unavailable. Each interval starts when the previous check finishes. Changing the interval restarts the timer without applying anything immediately.
+
+| To do this | Choose |
+| --- | --- |
+| Stop repeats and keep the one-time sign-in request | Set **Reapply every** to **None**. |
+| Pause automatic CPU changes and keep Mini starting with Windows | Turn off **Apply at sign-in**. Mini remembers your selections for the next time you enable it. |
+| Stop Mini starting with Windows and clear active or paused selections | Turn off **Settings → Start at Windows sign-in**. |
+
+Repeats also stop when you edit a CPU value, change the selected targets, choose **Check again**, suspend Windows or exit Mini. Mini stops the schedule if a request fails or the desktop is locked when a repeat is due. Waking the computer or reopening Mini does not restart the schedule.
+
+### Check the outcome
+
+The tray status shows the outcome. A temporary conflict can skip one sign-in. A BIOS version change, missed startup, unverifiable shutdown, partial write or failed request can turn **Apply at sign-in** off. Applying a different value, adding an unapproved setting or requesting a zero offset clears approval. Repeating an approved nonzero setting successfully keeps the selection.
 
 If Mini cannot verify the session in which an undervolt was applied, it leaves the affected fields blank and excludes voltage from **Apply saved**. A previously approved temperature may still reapply after a compatible upgrade. Check stability before entering voltage again. A temperature-only request cannot clear a voltage warning. Use **Reset** if you want to discard the saved settings.
 

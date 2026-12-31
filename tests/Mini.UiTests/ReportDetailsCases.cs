@@ -28,7 +28,7 @@ internal static class ReportDetailsCases
         Check(!details.Contains(report.Cpu.Name) && !details.Contains(report.SystemInfo.Bios) &&
             !details.Contains(report.SystemInfo.PawnIO) && !details.EndsWith('\n'),
             "The Settings block omits repeated device information and trailing line breaks");
-        Check(details.Contains("Sign-in reapply") && details.Contains("Target 85 °C") &&
+        Check(details.Contains("Apply at sign-in") && details.Contains("Target 85 °C") &&
             details.Contains("Core -20 mV") && details.Contains("Cache -20 mV") &&
             details.Contains("Core · Failed · Read back 0 mV.") && details.Contains("Cache · Skipped") &&
             details.Contains("before 0x00001234 · requested 0xFD801234 · read back 0x00001234"),
@@ -42,7 +42,7 @@ internal static class ReportDetailsCases
         };
         details = amd.FormatRequestDetails();
         Check(details.Contains("Core -8 steps") && details.Contains("Accepted (unverified) · " + trace) &&
-            !details.Contains("Sign-in reapply") && !details.Contains("mailbox"),
+            !details.Contains("Apply at sign-in") && !details.Contains("mailbox"),
             "AMD results keep the raw firmware trace and identify unverified acceptance");
         var restore = report with { Request = null, AtSignIn = false, Results = [new("CPU", Outcome.NotSent, "Busy")] };
         details = restore.FormatRequestDetails();
