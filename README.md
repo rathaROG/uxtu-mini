@@ -53,6 +53,8 @@ Some Intel models, including Core Ultra 200U, 200V and Series 3 Panther Lake, of
 
 With **Link cache** on, the voltage row summarizes both domains. Turn it off to inspect each result. A new edit hides the badge for the previous value.
 
+On Intel, Mini can show the previous request when you reopen it after an upgrade or a normal exit. This requires the same Windows boot, CPU and account. **Verified** returns only where a fresh readback matches the requested value exactly. **Failed** and **Skipped** show the earlier targets, which can differ from the values in the controls. Restoring badges sends no tuning commands. On AMD, reopening leaves the badges hidden because Mini cannot read the targets back.
+
 ### Saved values and Reset
 
 Mini keeps one protected CPU record for the machine. Only the matching CPU and Windows account can reuse its saved inputs. A request from another account can replace that record. Compare the number in the editor with the Intel **Read back** line. If Mini warns that the exact offset differs, the rounded mV value can look identical. AMD can show a saved or last-sent target only.
@@ -132,9 +134,9 @@ Press **Esc** to return to the main page from Settings or Game overlay. When rec
 
 **Start in the system tray at sign-in** keeps the main window hidden on a startup launch. Open Mini from the tray or Start. Closing the window defaults to **Minimize to tray**. To quit, use the power button beside **Settings**, the tray menu, or choose **Exit** under **When I close the window**.
 
-**Settings → Device details** shows the CPU, BIOS, PawnIO package, Windows security status, available Intel mailbox samples and recent startup-history read errors. It includes the latest request from the current session when available. Select the text and press **Ctrl+C** to copy it. **Check again** refreshes controls without applying settings and asks before discarding pending edits.
+**Settings → Device details** shows the CPU, BIOS, PawnIO package, Windows security status, available Intel mailbox samples and recent startup-history read errors. On Intel, **Previous request** lists the time, targets and results from the earlier request. A new request replaces this section with **Last request**. Waking from sleep or using **Reset** clears the displayed history. Select the text and press **Ctrl+C** to copy it. **Check again** refreshes controls without applying settings and asks before discarding pending edits.
 
-Mini stores preferences in `%LocalAppData%\UXTU Mini\preferences.json` and the protected CPU record in `%ProgramData%\UXTU Mini\last-dispatch.json`. Each account’s protected subfolder can hold up to 64 reports in `results.json`. Device details does not reload these reports after a restart. Reports never authorize CPU changes.
+Mini stores preferences in `%LocalAppData%\UXTU Mini\preferences.json` and the protected CPU record in `%ProgramData%\UXTU Mini\last-dispatch.json`. **Previous request** comes from this CPU record. Each account’s protected subfolder can hold up to 64 diagnostic reports in `results.json`. These reports never authorize CPU changes.
 
 If setup fails, open **Event Viewer → Windows Logs → Application** and look for **UXTU Mini Setup** (event **1001**) at the time of failure. **Details → EventData** contains the reason when the helper could log it. Close any program holding Mini files. Check Windows Settings → Apps before retrying because final cleanup can fail after file replacement.
 

@@ -11,6 +11,7 @@ internal sealed record FieldResult(Outcome Status, string? Message, string Detai
 {
     public string Badge => Status == Outcome.NotSent ? "Not sent" : Status.ToString();
     public string Tooltip => Details;
+    private string? PreviousTarget { get; init; }
 
     private static int Severity(Outcome value) => value switch
     {
@@ -25,14 +26,44 @@ internal sealed record FieldResult(Outcome Status, string? Message, string Detai
     internal static bool IsGeneral(OperationResult result) =>
         result.Domain == null && result.Label is "CPU" or "Recovery" or "Restore";
 
+    private static int? Target(TuneRequest? request, VoltageDomain? domain) => domain switch
+    {
+        VoltageDomain.Core => request?.Core,
+        VoltageDomain.Cache => request?.Cache,
+        _ => request?.Temperature
+    };
+
+    private static bool MatchesReadback(DraftField field, int? target) =>
+        field.Range.Current is int current &&
+        (target == null || target == current && (current >= 0 || field.Range.ExactOffset));
+
+    internal static FieldResult? FromPrevious(PreviousIntelRequest previous, VoltageDomain? domain, DraftField field)
+    {
+        if (Target(previous.Request, domain) is not int target ||
+            !field.Range.Allows(target) || field.AwaitingInput) return null;
+        var result = previous.Results.FirstOrDefault(r => r.Domain == domain && !IsGeneral(r));
+        if (result == null) return null;
+
+        // A failure can leave an earlier saved value in the editor. Name the
+        // attempted target, and never describe a historical success as a new apply.
+        string value = $"{DraftField.Format(target)} {field.Unit}";
+        string? note = result.Status switch
+        {
+            Outcome.Verified when field.Saved == target && MatchesReadback(field, target) => "Matches previous request",
+            Outcome.Failed => $"Previous request for {value} failed",
+            Outcome.Skipped => $"Previous request for {value} skipped",
+            _ => null
+        };
+        if (note == null) return null;
+        var details = previous.Heading + Environment.NewLine +
+            (previous.AtSignIn ? "Sign-in reapply" + Environment.NewLine : "") +
+            $"{result.Label} · {value} · {result.Status} · {result.Detail}";
+        return new(result.Status, note, details) { PreviousTarget = value };
+    }
+
     internal static FieldResult? For(OperationReport report, VoltageDomain? domain, DraftField field)
     {
-        int? target = domain switch
-        {
-            VoltageDomain.Core => report.Request?.Core,
-            VoltageDomain.Cache => report.Request?.Cache,
-            _ => report.Request?.Temperature
-        };
+        int? target = Target(report.Request, domain);
         if (target == null && report.Request != null) return null;
         var operations = report.Results.Where(r => !IsGeneral(r) && r.Domain == domain).ToArray();
         // Preflight can fail for the whole request before the adapter returns
@@ -46,8 +77,7 @@ internal sealed record FieldResult(Outcome Status, string? Message, string Detai
             $"{r.Label} · {(r.Status == Outcome.NotSent ? "Not sent" : r.Status)} · {r.Detail}"));
         if (report.AtSignIn) details = "Sign-in reapply" + Environment.NewLine + details;
         // A later probe can show that a previously verified value has drifted.
-        if (result.Status == Outcome.Verified && (field.Range.Current == null ||
-            target != null && target != field.Range.Current || target < 0 && !field.Range.ExactOffset)) return null;
+        if (result.Status == Outcome.Verified && !MatchesReadback(field, target)) return null;
 
         var message = result.Status switch
         {
@@ -78,13 +108,19 @@ internal sealed record FieldResult(Outcome Status, string? Message, string Detai
 
         static string Describe(string name, FieldResult item)
         {
+            if (item.PreviousTarget != null)
+                return $"{name} {item.PreviousTarget} {item.Badge.ToLowerInvariant()}";
             if (item.Status == Outcome.Skipped) return $"{name} skipped";
             var text = string.IsNullOrEmpty(item.Message) ? item.Badge : item.Message;
             return $"{name} {char.ToLowerInvariant(text[0])}{text[1..].TrimEnd('.')}";
         }
         var worst = Severity(core.Status) >= Severity(cache.Status) ? core : cache;
-        var message = core.Status == cache.Status && core.Message == cache.Message
-            ? core.Message : $"{Describe("Core", core)} · {Describe("Cache", cache)}";
+        string? message = core.Message;
+        if (core.Status != cache.Status || core.Message != cache.Message)
+        {
+            message = $"{Describe("Core", core)} · {Describe("Cache", cache)}";
+            if (core.PreviousTarget != null) message = "Previous request · " + message;
+        }
         return new(worst.Status, message, core.Details + Environment.NewLine + cache.Details);
     }
 }

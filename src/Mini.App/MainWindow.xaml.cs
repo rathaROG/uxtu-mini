@@ -27,6 +27,7 @@ public partial class MainWindow : Window
     private readonly SessionJournal journal;
     private readonly ResetServices resetServices;
     private OperationReport? report;
+    private PreviousIntelRequest? previousRequest;
     private readonly TuningSession session;
     private readonly Func<DriverState> driverCheck;
     private readonly bool simulated;
@@ -211,6 +212,7 @@ public partial class MainWindow : Window
         if (signInServices != null && SignInEvidence.LastReadFailure is string issue) text += "\n" + issue;
         if (mailboxDetails.Length > 0) text += "\n\n" + mailboxDetails;
         if (report != null) text += "\n\n" + report.FormatRequestDetails();
+        else if (previousRequest != null) text += "\n\n" + previousRequest.FormatRequestDetails();
         if (DeviceInfo.Text != text) DeviceInfo.Text = text;
     }
 
@@ -290,6 +292,7 @@ public partial class MainWindow : Window
         DriverState state = DriverState.Unavailable;
         Capabilities caps;
         TuneRequest? last = null, saved = null;
+        PreviousIntelRequest? history = null;
         ReapplyChoices choices = new(new());
         bool reviewCore = false, reviewCache = false, legacyReview = false;
         string? resetBlock = null;
@@ -324,6 +327,7 @@ public partial class MainWindow : Window
                 }
                 resetCandidate = journal.ResetToken(cpu);
                 offsetsCleared = journal.OffsetsCleared(cpu);
+                if (report == null) history = journal.PreviousIntelRequestFor(cpu);
             }
             return reason;
         }
@@ -369,6 +373,8 @@ public partial class MainWindow : Window
         capabilities = caps;
         resetToken = resetCandidate;
         resetBlockedReason = resetBlock;
+        // A recheck after wake must not resurrect the results cleared on resume.
+        previousRequest = powerGeneration == 0 ? history : null;
         mailboxDetails = OperationReport.DescribeProbe(caps);
         if (SettingsPane.Visibility == Visibility.Visible) _ = LoadDeviceDetailsAsync();
         approval = approved;
@@ -403,7 +409,7 @@ public partial class MainWindow : Window
             if (old.Voltage.Edited) next.Voltage.Text = old.Voltage.Text;
             if (old.Split && old.Cache.Edited) next.Cache.Text = old.Cache.Text;
         }
-        next.ShowResults(report, partial);
+        next.ShowResults(report, partial, previousRequest);
         SetDraft(next);
         Busy(false);
         if (recheckPending && !suspended) await RefreshAsync();
@@ -554,6 +560,7 @@ public partial class MainWindow : Window
             eligible = new(new());
             sentSinceWake = beforeSleep = new();
             report = null;
+            previousRequest = null;
             SetDraft(new Draft(caps, intel, offsetsCleared: true));
             tray?.SetReapplyStatus(TrayReapplyStatus.Off);
             // Commit the reset before requesting a reboot. Even if another app
@@ -627,6 +634,7 @@ public partial class MainWindow : Window
             });
         }
         catch (Exception ex) { results = [new("CPU", Outcome.NotSent, ex.Message)]; }
+        previousRequest = null;
         report = new(timestamp, cpu, route, diagnostics, driver, request, results) { AtSignIn = plan != null };
         string? warning = null;
         if (!simulated)

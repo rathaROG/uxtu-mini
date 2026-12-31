@@ -9,6 +9,17 @@ using UxtuMini.Core;
 
 namespace UxtuMini.Platform;
 
+// The journal has no request-time build or system diagnostics. Do not label
+// an earlier dispatch with the version or driver detected on this launch.
+internal sealed record PreviousIntelRequest(DateTimeOffset Time, TuneRequest Request,
+    IReadOnlyList<OperationResult> Results, bool AtSignIn)
+{
+    internal string Heading => $"Previous request  ·  {Time.UtcDateTime:yyyy-MM-dd HH:mm:ss} UTC";
+
+    internal string FormatRequestDetails() => OperationReport.AppendRequest(
+        new StringBuilder().AppendLine(Heading), Request, Results, AtSignIn, intel: true).TrimEnd('\r', '\n');
+}
+
 internal sealed record OperationReport(DateTimeOffset Time, CpuIdentity Cpu, string Platform,
     PlatformDiagnostics SystemInfo, string Driver, TuneRequest? Request, IReadOnlyList<OperationResult> Results)
 {
@@ -55,12 +66,18 @@ internal sealed record OperationReport(DateTimeOffset Time, CpuIdentity Cpu, str
             text.AppendLine($"Last request  ·  UXTU Mini {Build}  ·  {Time.UtcDateTime:yyyy-MM-dd HH:mm:ss} UTC")
                 .AppendLine($"Windows {SystemInfo.Windows}  ·  {Platform}  ·  {Driver}");
         }
-        if (AtSignIn) text.AppendLine("Sign-in reapply");
-        if (Request == null) text.AppendLine("Restore previous");
-        if (Request?.Temperature is int temperature) text.AppendLine($"Target {temperature} °C");
-        if (Request?.Core is int core) text.AppendLine($"Core {core} " + (Cpu.Vendor == "GenuineIntel" ? "mV" : "steps"));
-        if (Request?.Cache is int cache) text.AppendLine($"Cache {cache} mV");
-        foreach (var r in Results)
+        return AppendRequest(text, Request, Results, AtSignIn, Cpu.Vendor == "GenuineIntel");
+    }
+
+    internal static string AppendRequest(StringBuilder text, TuneRequest? request,
+        IReadOnlyList<OperationResult> results, bool atSignIn, bool intel)
+    {
+        if (atSignIn) text.AppendLine("Sign-in reapply");
+        if (request == null) text.AppendLine("Restore previous");
+        if (request?.Temperature is int temperature) text.AppendLine($"Target {temperature} °C");
+        if (request?.Core is int core) text.AppendLine($"Core {core} " + (intel ? "mV" : "steps"));
+        if (request?.Cache is int cache) text.AppendLine($"Cache {cache} mV");
+        foreach (var r in results)
         {
             text.AppendLine($"{r.Label} · {(r.Status == Outcome.Accepted ? "Accepted (unverified)" : r.Status.ToString())} · {r.Detail}");
             if (r.IntelOffset is { } v)

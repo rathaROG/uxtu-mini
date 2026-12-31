@@ -20,7 +20,7 @@ internal static class Program
 {
     private static int checks;
     private static string? output;
-    private static void Check(bool success, string name)
+    internal static void Check(bool success, string name)
     {
         if (!success) throw new InvalidOperationException(name);
         checks++;
@@ -80,6 +80,7 @@ internal static class Program
         checks += SignInPlanCases.Run();
         checks += ApprovalUpgradeCases.Run();
         checks += ReadbackCases.Run();
+        IntelReopenCases.Run();
         checks += ReportDetailsCases.Run();
         checks += ResetJournalCases.Run();
         checks += ResetRestartCases.Run();
@@ -461,7 +462,7 @@ internal static class Program
             "The disabled master stops the HUD and locks the whole editor, including preview");
     }
 
-    private static void Draw(MainWindow w, string name, int? height = null, int width = 576)
+    internal static void Draw(MainWindow w, string name, int? height = null, int width = 576)
     {
         DrawElement(w.Surface, w.Background, name, height ?? (int)w.Height, width);
         // Off-screen renders have no visible HWND. Measure arranged controls
@@ -604,7 +605,7 @@ internal static class Program
         return selected;
     }
 
-    private static bool ShowsBadge(FieldView row, string status) =>
+    internal static bool ShowsBadge(FieldView row, string status) =>
         row.ResultBadge.Visibility == Visibility.Visible && row.BadgeText.Text == status;
 
     // Test the production JSON and atomic writes using one disposable file, never ProgramData.

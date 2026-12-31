@@ -176,6 +176,18 @@ internal sealed class SessionJournal(Func<string>? path, Func<string> boot, Func
 
     public TuneRequest? LastFor(CpuIdentity cpu) => current?.Identity == cpu && current.User == user() ? current.LastSent : null;
 
+    // BlockReason populates current only for this boot. Use the actual dispatch,
+    // never the saved inputs, which can combine targets from several requests.
+    internal PreviousIntelRequest? PreviousIntelRequestFor(CpuIdentity cpu)
+    {
+        if (cpu.Vendor != "GenuineIntel" || current is not
+            { State: "Complete", Request: { } request, Results: { Count: > 0 } results } entry ||
+            entry.Identity != cpu || entry.User != user() || request == new TuneRequest() ||
+            results.Any(r => r is not { Status: Outcome.Verified or Outcome.Failed or Outcome.Skipped or Outcome.NotSent }))
+            return null;
+        return new(entry.Time, request, results, entry.SignInRevision != null);
+    }
+
     internal bool OffsetsCleared(CpuIdentity cpu) => For(cpu)?.OffsetsCleared == true;
 
     // Capture the journal shown to the user, including older-boot dispatches.

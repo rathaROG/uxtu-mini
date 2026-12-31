@@ -182,14 +182,22 @@ internal sealed class Draft
         }
     }
 
-    internal void ShowResults(OperationReport? report, bool partialThermal)
+    internal void ShowResults(OperationReport? report, bool partialThermal, PreviousIntelRequest? previous)
     {
-        Thermal.SetResult(report == null ? null : FieldResult.For(report, null, Thermal), partial: partialThermal);
-        if (report == null) return;
-        var core = FieldResult.For(report, VoltageDomain.Core, Voltage);
-        var cache = FieldResult.For(report, VoltageDomain.Cache, CacheOnly ? Voltage : Cache);
+        FieldResult? ResultFor(VoltageDomain? domain, DraftField field) =>
+            report != null ? FieldResult.For(report, domain, field) :
+            previous != null ? FieldResult.FromPrevious(previous, domain, field) : null;
+
+        Thermal.SetResult(ResultFor(null, Thermal), partial: partialThermal);
+        var core = ResultFor(VoltageDomain.Core, Voltage);
+        var cache = ResultFor(VoltageDomain.Cache, CacheOnly ? Voltage : Cache);
         Cache.SetResult(cache);
         var pair = FieldResult.Linked(core, cache);
+        // Never promote a partial match to Verified for a linked pair. Keep
+        // the matching result available if the user splits the two rows.
+        if (previous != null && pair?.Status == Outcome.Verified && CanLink &&
+            (previous.Request.Core != null && core == null || previous.Request.Cache != null && cache == null ||
+             cache != null && Voltage.Text != Cache.Text)) pair = null;
         // An unknown write can temporarily disable both controls, leaving a
         // single voltage row. Keep both results accessible there as well.
         Voltage.SetResult(CacheOnly ? cache : !CanLink && cache != null ? pair : core, pair);

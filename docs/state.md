@@ -12,7 +12,7 @@ Use the [README](../README.md) for user steps and the [hardware guide](hardware.
 | Task Scheduler `\UXTU Mini - <SID>` | **Start at Windows sign-in** reflects the actual task. [StartupTask](../src/Mini.App/Platform/StartupTask.cs) checks the source, user, trigger, principal, executable, working directory and `--startup` argument. It leaves mismatched tasks alone. |
 | `%ProgramData%\UXTU Mini\last-dispatch.json` | One machine-wide [SessionJournal](../src/Mini.App/Platform/SessionJournal.cs) entry. Saved inputs and consent require the matching Windows SID and full [CPU identity](../src/Mini.Core/Contracts.cs). A dispatch from another account can replace the record. A same-boot unresolved write blocks all accounts. |
 | `HKLM\SOFTWARE\UXTU Mini Session\Token` | [BootMarker](../src/Mini.App/Platform/BootMarker.cs) stores a GUID in a volatile, protected key. It identifies the kernel session across sign-outs and app restarts. |
-| `%ProgramData%\UXTU Mini\<SID>\results.json` | [OperationReport](../src/Mini.App/Platform/OperationReport.cs) keeps the latest 64 reports. **Device details** displays the current instance’s latest request from memory. Wake and Reset clear that view. |
+| `%ProgramData%\UXTU Mini\<SID>\results.json` | [OperationReport](../src/Mini.App/Platform/OperationReport.cs) keeps the latest 64 diagnostic reports. Mini does not load this file for badges or **Device details**. |
 | `%ProgramData%\UXTU Mini\<SID>\frames.owner` | [FrameMonitor](../src/Mini.App/Overlay/FrameMonitor.cs) tracks ownership of the overlay’s event tracing session. |
 
 [Storage](../src/Mini.App/Platform/Storage.cs) checks the protected directories and writes JSON through a flushed temporary file followed by replacement. A corrupt report history can be moved aside automatically. A malformed journal blocks tuning. Preferences and reports never authorize writes.
@@ -36,6 +36,12 @@ Use the [README](../README.md) for user steps and the [hardware guide](hardware.
 | Uncertain write or failed journal completion | `Unknown` or a surviving `Pending` blocks further tuning for the boot. Restart Windows. Never retry a possibly sent command automatically. |
 
 Successful replay keeps approval. A successful manual request can retain it only when every requested field matches an approved value, no voltage is zero and the plan remains valid. A new dispatch clears paused choices. Saving a diagnostic report cannot change the hardware outcome.
+
+### Showing the previous Intel request
+
+After an ordinary exit or an installer upgrade, `RefreshAsync` reads `SessionJournal.PreviousIntelRequestFor` under the writer lock. Only a completed dispatch for the same Windows boot, CPU and account qualifies. The snapshot uses the actual `Request` and `Results`. The merged `SavedInputs` and `LastSent` can include unrelated earlier settings. **Device details** labels the snapshot **Previous request** and omits the build and system metadata that the journal does not store.
+
+`FieldResult.FromPrevious` checks the saved target and fresh readback for each verified field, including the exact encoding for negative offsets. A linked pair needs both requested domains to match. Failed and skipped steps identify their original targets. Editing a field temporarily hides its badge. A new request takes precedence, and wake or Reset clears the view. AMD results stay local to the running instance since wake. Displaying history cannot dispatch a request or change sign-in approval.
 
 ## Reapply controls
 
@@ -80,6 +86,7 @@ Reset clears saved targets, dispatch history, review flags and active or paused 
 Use [the build guide](build.md) to run the simulated tests. [Program.cs](../tests/Mini.UiTests/Program.cs) exercises the window and tray. For narrower cases, start with the relevant fixtures.
 
 - [Saved inputs](../tests/Mini.UiTests/SavedInputsCases.cs) and [Intel readback](../tests/Mini.UiTests/ReadbackCases.cs)
+- [Intel result badges and device details after reopening](../tests/Mini.UiTests/IntelReopenCases.cs)
 - [Sign-in plans](../tests/Mini.UiTests/SignInPlanCases.cs), [boot evidence](../tests/Mini.UiTests/SignInEvidenceCases.cs) and [countdown](../tests/Mini.UiTests/CountdownCases.cs)
 - [Approval upgrades](../tests/Mini.UiTests/ApprovalUpgradeCases.cs) and [legacy origins](../tests/Mini.UiTests/LegacyUpgradeCases.cs)
 - [Reset journal](../tests/Mini.UiTests/ResetJournalCases.cs) and [restart behavior](../tests/Mini.UiTests/ResetRestartCases.cs)
