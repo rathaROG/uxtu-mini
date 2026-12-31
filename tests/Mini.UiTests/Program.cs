@@ -46,6 +46,7 @@ internal static class Program
         SessionHistory();
         StartupWindows();
         DriverAndAmd();
+        DriverNotice();
         AmdTemperatureOnly();
         InterruptedRequests();
         Intel();
@@ -659,6 +660,43 @@ internal static class Program
     private static string SampleDeviceDetails() =>
         "PawnIO package 2.2.0  ·  BIOS simulated\n" + SystemInfo.FormatSecurityStatus(0, []);
 
+    private static void DriverNotice()
+    {
+        Theme.Apply("Dark", "Ice Cool");
+        var cpu = new CpuIdentity("GenuineIntel", 6, 0xBD, 1, "Intel Core Ultra 7 258V");
+        var state = DriverState.Inactive;
+        var window = new MainWindow(new Preferences { Theme = "Dark", ColorVibe = "Ice Cool" },
+            false, cpu, new MonitorOnly(""), () => state);
+        try
+        {
+            foreach (var driver in new[] { DriverState.Inactive, DriverState.Missing })
+            {
+                state = driver;
+                window.RefreshAsync().GetAwaiter().GetResult();
+                // Simulate unavailable Intel telemetry instead of the default AMD sample.
+                window.SensorLabel.Text = "CPU";
+                window.Temperature.Text = "—";
+                foreach (int width in new[] { 576, 460 })
+                {
+                    var name = driver == DriverState.Inactive ? "pawnio-inactive" : "pawnio-missing";
+                    Draw(window, width == 460 ? name + "-compact" : name, width: width);
+                    var panel = window.DriverPanel;
+                    var button = window.DriverRecheck;
+                    var corner = button.TranslatePoint(new Point(), panel);
+                    double inset = panel.Padding.Right + panel.BorderThickness.Right;
+                    Check(button.ActualWidth > 0 && Math.Abs(corner.X + button.ActualWidth + inset - panel.ActualWidth) <= 1 &&
+                        Math.Abs(corner.Y + button.ActualHeight / 2 - panel.ActualHeight / 2) <= 1,
+                        $"{name} at {width}: Check again is right aligned and vertically centered");
+                    foreach (var item in new FrameworkElement[] { window.DriverHeading, window.DriverAdvice, window.DriverLink })
+                        if (item.Visibility == Visibility.Visible)
+                            Check(item.TranslatePoint(new Point(item.ActualWidth, 0), panel).X <= corner.X - 10,
+                                $"{name} at {width}: the notice and link stay clear of Check again");
+                }
+            }
+        }
+        finally { window.Close(); Theme.Apply("Dark"); }
+    }
+
     private static void DriverAndAmd()
     {
         Check(PawnStatus.Detect(_ => 0, () => throw new Exception()) == DriverState.Ready, "Open device");
@@ -684,9 +722,10 @@ internal static class Program
             w.RefreshAsync().GetAwaiter().GetResult();
             Draw(w, "pawnio");
             Check(w.DriverPanel.Visibility == Visibility.Visible && w.DriverHeading.Text == state.Describe(), "Driver state");
-            Check((w.DriverLink.Visibility == Visibility.Visible) == (state == DriverState.Missing) &&
-                (w.MissingDriver.Visibility == Visibility.Visible) == (state == DriverState.Missing) &&
-                w.DriverAdvice.Visibility == w.DriverLink.Visibility, "Only missing PawnIO shows the install links");
+            Check((w.DriverLink.Visibility == Visibility.Visible) == (state is DriverState.Missing or DriverState.Inactive),
+                "Home offers the PawnIO homepage for a missing or inactive driver");
+            Check((w.MissingDriver.Visibility == Visibility.Visible) == (state == DriverState.Missing) &&
+                w.DriverAdvice.Visibility == w.MissingDriver.Visibility, "Only missing PawnIO shows installation advice");
             Check(!w.ApplyButton.IsEnabled && w.VoltageRow.ValuePanel.Visibility == Visibility.Collapsed &&
                 w.ThermalRow.ValuePanel.Visibility == Visibility.Collapsed, "Driver gate");
         }

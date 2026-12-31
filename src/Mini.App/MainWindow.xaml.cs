@@ -360,7 +360,8 @@ public partial class MainWindow : Window
         overlay.SetPackageTemperature(packageTemperature);
         DriverHeading.Text = DriverStatus.Text = state.Describe();
         DriverPanel.Visibility = ShowIf(state != DriverState.Ready);
-        DriverLink.Visibility = DriverAdvice.Visibility = MissingDriver.Visibility = ShowIf(state == DriverState.Missing);
+        DriverLink.Visibility = ShowIf(state is DriverState.Missing or DriverState.Inactive);
+        DriverAdvice.Visibility = MissingDriver.Visibility = ShowIf(state == DriverState.Missing);
         controlsUnavailable = state != DriverState.Ready || (!caps.Core.Available && !caps.Cache.Available && !caps.Temperature.Available);
         RetryCheck.Visibility = ShowIf(state != DriverState.Missing);
         // The driver banner explains both disabled rows once.

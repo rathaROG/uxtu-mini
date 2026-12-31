@@ -57,15 +57,17 @@
           <TextBlock x:Name="CpuName" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" FontSize="21" VerticalAlignment="Center"/>
         </DockPanel>
         <Border x:Name="DriverPanel" Style="{StaticResource Panel}" Margin="0,0,0,12" Padding="16,11" Visibility="Collapsed">
-          <StackPanel>
-            <TextBlock x:Name="DriverHeading" Foreground="{DynamicResource WarningBrush}" FontWeight="SemiBold"/>
-            <TextBlock x:Name="DriverAdvice" Text="CPU controls need the PawnIO driver. The overlay can still show available readings."
-                       Style="{StaticResource Soft}" Margin="0,3,0,6"/>
-            <WrapPanel>
-              <Button x:Name="DriverLink" Style="{StaticResource Link}" Margin="-6,0,14,0" Content="Open PawnIO homepage  ↗" Click="Homepage"/>
-              <Button Content="Check again" Click="Recheck" Padding="11,5"/>
-            </WrapPanel>
-          </StackPanel>
+          <DockPanel>
+            <Button x:Name="DriverRecheck" DockPanel.Dock="Right" VerticalAlignment="Center"
+                    Content="Check again" Click="Recheck" Padding="11,5" Margin="12,0,0,0"/>
+            <StackPanel VerticalAlignment="Center">
+              <TextBlock x:Name="DriverHeading" Foreground="{DynamicResource WarningBrush}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+              <TextBlock x:Name="DriverAdvice" Text="CPU controls need the PawnIO driver. The overlay can still show available readings."
+                         Style="{StaticResource Soft}" Margin="0,3,0,6"/>
+              <Button x:Name="DriverLink" Style="{StaticResource Link}" Margin="-6,0,0,0" HorizontalAlignment="Left"
+                      Content="Open PawnIO homepage  ↗" Click="Homepage"/>
+            </StackPanel>
+          </DockPanel>
         </Border>
         <TextBlock x:Name="StartupNotice" Style="{StaticResource Soft}" Margin="2,0,2,12" Visibility="Collapsed"
                    AutomationProperties.LiveSetting="Polite"/>
