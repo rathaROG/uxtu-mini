@@ -1,0 +1,202 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="UXTU Mini" Manufacturer="UXTU Mini contributors" Version="$(AppVersion)"
+           UpgradeCode="EF4112CD-864C-41AA-93BD-7B9C156B1408" Scope="perMachine" InstallerVersion="500">
+    <MajorUpgrade Schedule="afterInstallExecute" AllowSameVersionUpgrades="yes"
+                  DowngradeErrorMessage="A newer version of UXTU Mini is already installed." />
+    <!-- The previous private MSI series used higher version numbers. Match
+         its own UpgradeCode separately so new releases still block downgrades. -->
+    <Upgrade Id="CBE62776-8098-4685-91A5-8BCA7C65CB34">
+      <UpgradeVersion Maximum="0.4.0" IncludeMaximum="yes" Property="MINI_PRIVATE_UPGRADE"/>
+      <UpgradeVersion Minimum="0.4.0" IncludeMinimum="no" OnlyDetect="yes" Property="MINI_PRIVATE_NEWER"/>
+    </Upgrade>
+    <Launch Condition="NOT MINI_PRIVATE_NEWER" Message="A newer version of UXTU Mini is already installed."/>
+    <MediaTemplate EmbedCab="yes" CompressionLevel="medium" />
+    <Icon Id="Mini.ico" SourceFile="..\src\Mini.App\Assets\Mini.ico" />
+    <Property Id="ARPPRODUCTICON" Value="Mini.ico"/>
+    <Property Id="ARPNOMODIFY" Value="1"/>
+    <Property Id="EXISTINGMINI" Secure="yes">
+      <DirectorySearch Id="MiniFolder" Path="[ProgramFiles64Folder]UXTU Mini" Depth="0"/>
+    </Property>
+    <Property Id="MINIDATA">
+      <DirectorySearch Id="MiniMachineData" Path="[CommonAppDataFolder]UXTU Mini" Depth="0"/>
+    </Property>
+    <Property Id="MINIPREFS">
+      <DirectorySearch Id="MiniLocalData" Path="[LocalAppDataFolder]UXTU Mini" Depth="0"/>
+    </Property>
+    <Property Id="MINICLEAN" Secure="yes"/>
+    <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable"/>
+    <SetProperty Id="REINSTALLMODE" Before="CostInitialize" Value="amus" Sequence="both" Condition="NOT REMOVE AND NOT REINSTALLMODE"/>
+    <EnsureTable Id="ListBox"/>
+    <Property Id="WINDOWSBUILD" Secure="yes">
+      <RegistrySearch Id="WindowsBuild" Root="HKLM" Key="SOFTWARE\Microsoft\Windows NT\CurrentVersion"
+                      Name="CurrentBuildNumber" Bitness="always64" Type="raw" />
+    </Property>
+    <Launch Condition="Installed OR (VersionNT64 AND 17763 &lt;= WINDOWSBUILD)"
+            Message="UXTU Mini requires Windows 10 x64 build 17763 or later, or Windows 11 x64." />
+    <!-- The elevated actions receive only literal commands. No command, path,
+         profile or SID is assembled from an MSI property. -->
+    <Binary Id="MiniMaintenance" SourceFile="$(PackageRoot)\MiniMaintenance.exe"/>
+    <CustomAction Id="MiniStop" BinaryRef="MiniMaintenance" ExeCommand="stop" Execute="deferred" Impersonate="no" Return="check"/>
+    <CustomAction Id="MiniPrepare" BinaryRef="MiniMaintenance" ExeCommand="prepare" Execute="deferred" Impersonate="no" Return="check"/>
+    <CustomAction Id="MiniUndoPrepare" BinaryRef="MiniMaintenance" ExeCommand="rollback" Execute="rollback" Impersonate="no" Return="check"/>
+    <CustomAction Id="MiniFinish" BinaryRef="MiniMaintenance" ExeCommand="finish" Execute="commit" Impersonate="no" Return="check"/>
+    <CustomAction Id="MiniCleanup" BinaryRef="MiniMaintenance" ExeCommand="cleanup" Execute="commit" Impersonate="no" Return="check"/>
+    <CustomAction Id="MiniFinishDirect" BinaryRef="MiniMaintenance" ExeCommand="finish" Execute="deferred" Impersonate="no" Return="check"/>
+    <CustomAction Id="MiniCleanupDirect" BinaryRef="MiniMaintenance" ExeCommand="cleanup" Execute="deferred" Impersonate="no" Return="check"/>
+    <InstallExecuteSequence>
+      <!-- Flush only the close/ZIP migration actions before the outgoing MSI
+           starts its own removal. The remaining script runs at InstallFinalize. -->
+      <Custom Action="MiniStop" Sequence="1501" Condition="Installed OR WIX_UPGRADE_DETECTED OR MINI_PRIVATE_UPGRADE"/>
+      <Custom Action="MiniUndoPrepare" Sequence="1502" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED AND NOT MINI_PRIVATE_UPGRADE AND NOT RollbackDisabled"/>
+      <Custom Action="MiniPrepare" Sequence="1503" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED AND NOT MINI_PRIVATE_UPGRADE"/>
+      <InstallExecute Sequence="1510"/>
+      <!-- Only a standalone uninstall or explicit clean install may erase data.
+           Windows Installer skips commit actions if rollback is disabled. -->
+      <Custom Action="MiniCleanup" Sequence="6580" Condition='NOT RollbackDisabled AND NOT UPGRADINGPRODUCTCODE AND ((Installed AND REMOVE~="ALL") OR (NOT REMOVE AND MINICLEAN="1"))'/>
+      <Custom Action="MiniCleanupDirect" Sequence="6581" Condition='RollbackDisabled AND NOT UPGRADINGPRODUCTCODE AND ((Installed AND REMOVE~="ALL") OR (NOT REMOVE AND MINICLEAN="1"))'/>
+      <Custom Action="MiniFinish" Sequence="6582" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED AND NOT MINI_PRIVATE_UPGRADE AND NOT RollbackDisabled"/>
+      <Custom Action="MiniFinishDirect" Sequence="6583" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED AND NOT MINI_PRIVATE_UPGRADE AND RollbackDisabled"/>
+    </InstallExecuteSequence>
+    <UI>
+      <TextStyle Id="MiniNormal" FaceName="Segoe UI" Size="9"/>
+      <TextStyle Id="MiniHeading" FaceName="Segoe UI" Size="13" Bold="yes"/>
+      <TextStyle Id="MiniLabel" FaceName="Segoe UI" Size="9" Bold="yes"/>
+      <Property Id="DefaultUIFont" Value="MiniNormal"/>
+      <Dialog Id="MiniChoice" Width="350" Height="199" Title="UXTU Mini Setup" NoMinimize="yes">
+        <Control Id="Heading" Type="Text" X="16" Y="13" Width="320" Height="21" Text="{\MiniHeading}Install UXTU Mini [ProductVersion]"/>
+        <Control Id="Intro" Type="Text" X="16" Y="38" Width="318" Height="20" Text="Setup will close Mini automatically. PawnIO will stay installed."/>
+        <Control Id="Keep" Type="Text" X="16" Y="63" Width="315" Height="14" Text="{\MiniLabel}Upgrade"/>
+        <Control Id="KeepInfo" Type="Text" X="16" Y="79" Width="317" Height="24" Text="Keep your saved CPU values, startup tasks, reapply choices, overlay and appearance."/>
+        <Control Id="Clear" Type="Text" X="16" Y="106" Width="316" Height="14" Text="{\MiniLabel}Clean install"/>
+        <Control Id="ClearInfo" Type="Text" X="16" Y="122" Width="317" Height="27" Text="Start fresh. Remove Mini settings, sign-in tasks and diagnostic history for all Windows users."/>
+        <Control Id="Rule" Type="Line" X="0" Y="155" Width="350" Height="1"/>
+        <Control Id="Upgrade" Type="PushButton" X="260" Y="166" Width="74" Height="22" Text="Upgrade" Default="yes">
+          <Publish Property="MINICLEAN" Value="0" Order="1"/>
+          <Publish Property="REINSTALL" Value="ALL" Condition="Installed" Order="2"/>
+          <Publish Event="EndDialog" Value="Return" Order="3"/>
+        </Control>
+        <Control Id="Clean" Type="PushButton" X="162" Y="166" Width="91" Height="22" Text="Clean install...">
+          <Publish Event="NewDialog" Value="MiniConfirmClean"/>
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="16" Y="166" Width="65" Height="22" Text="Cancel" Cancel="yes">
+          <Publish Event="EndDialog" Value="Exit"/>
+        </Control>
+      </Dialog>
+      <Dialog Id="MiniConfirmClean" Width="350" Height="155" Title="UXTU Mini Setup" NoMinimize="yes">
+        <Control Id="Heading" Type="Text" X="16" Y="13" Width="318" Height="22" Text="{\MiniHeading}Remove all Mini settings?"/>
+        <Control Id="Notice" Type="Text" X="16" Y="43" Width="317" Height="42" Text="This clears saved CPU values, sign-in tasks, reapply choices, preferences and reports for every Windows user. This cannot be undone."/>
+        <Control Id="Keep" Type="Text" X="16" Y="86" Width="318" Height="19" Text="PawnIO and BIOS settings will stay unchanged."/>
+        <Control Id="Rule" Type="Line" X="0" Y="111" Width="350" Height="1"/>
+        <Control Id="Back" Type="PushButton" X="171" Y="122" Width="65" Height="22" Text="Back" Default="yes" Cancel="yes">
+          <Publish Event="NewDialog" Value="MiniChoice"/>
+        </Control>
+        <Control Id="Install" Type="PushButton" X="243" Y="122" Width="91" Height="22" Text="Clean install">
+          <Publish Property="MINICLEAN" Value="1" Order="1"/>
+          <Publish Property="REINSTALL" Value="ALL" Condition="Installed" Order="2"/>
+          <Publish Event="EndDialog" Value="Return" Order="3"/>
+        </Control>
+      </Dialog>
+      <Property Id="ErrorDialog" Value="MiniAlert"/>
+      <Dialog Id="MiniAlert" Width="340" Height="140" Title="UXTU Mini Setup" ErrorDialog="yes">
+        <Control Id="ErrorText" Type="Text" X="16" Y="14" Width="308" Height="83" TabSkip="no" Text="Setup encountered a problem."/>
+        <Control Id="A" Type="PushButton" X="0" Y="106" Width="68" Height="22" Text="Abort">
+          <Publish Event="EndDialog" Value="ErrorAbort"/>
+        </Control>
+        <Control Id="C" Type="PushButton" X="0" Y="106" Width="68" Height="22" Text="Cancel" Cancel="yes">
+          <Publish Event="EndDialog" Value="ErrorCancel"/>
+        </Control>
+        <Control Id="I" Type="PushButton" X="0" Y="106" Width="68" Height="22" Text="Ignore">
+          <Publish Event="EndDialog" Value="ErrorIgnore"/>
+        </Control>
+        <Control Id="N" Type="PushButton" X="0" Y="106" Width="68" Height="22" Text="No">
+          <Publish Event="EndDialog" Value="ErrorNo"/>
+        </Control>
+        <Control Id="O" Type="PushButton" X="0" Y="106" Width="68" Height="22" Text="Ok" Default="yes">
+          <Publish Event="EndDialog" Value="ErrorOk"/>
+        </Control>
+        <Control Id="R" Type="PushButton" X="0" Y="106" Width="68" Height="22" Text="Retry">
+          <Publish Event="EndDialog" Value="ErrorRetry"/>
+        </Control>
+        <Control Id="Y" Type="PushButton" X="0" Y="106" Width="68" Height="22" Text="Yes">
+          <Publish Event="EndDialog" Value="ErrorYes"/>
+        </Control>
+      </Dialog>
+      <Dialog Id="FilesInUse" Width="350" Height="174" Title="UXTU Mini Setup" NoMinimize="yes">
+        <Control Id="Heading" Type="Text" X="16" Y="12" Width="318" Height="21" Text="{\MiniHeading}Mini is still running"/>
+        <Control Id="Info" Type="Text" X="16" Y="38" Width="318" Height="32" Text="Choose Continue to let setup close Mini automatically. If another program is using these files, Windows may need a restart."/>
+        <Control Id="Busy" Type="ListBox" X="16" Y="74" Width="318" Height="51" Property="FileInUseProcess" Sunken="yes"/>
+        <Control Id="Continue" Type="PushButton" X="258" Y="140" Width="76" Height="22" Text="Continue" Default="yes">
+          <Publish Event="EndDialog" Value="Ignore"/>
+        </Control>
+        <Control Id="Retry" Type="PushButton" X="180" Y="140" Width="70" Height="22" Text="Check again">
+          <Publish Event="EndDialog" Value="Retry"/>
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="16" Y="140" Width="65" Height="22" Text="Cancel" Cancel="yes">
+          <Publish Event="EndDialog" Value="Exit"/>
+        </Control>
+      </Dialog>
+      <Dialog Id="MiniProgress" Width="350" Height="112" Title="UXTU Mini Setup" NoMinimize="yes" Modeless="yes">
+        <Control Id="Header" Type="Text" TabSkip="no" X="16" Y="14" Width="318" Height="23" Text="{\MiniHeading}Setting up UXTU Mini"/>
+        <Control Id="Status" Type="Text" X="16" Y="45" Width="318" Height="21" Text="Preparing files...">
+          <Subscribe Event="ActionText" Attribute="Text"/>
+        </Control>
+        <Control Id="Progress" Type="ProgressBar" X="16" Y="76" Width="318" Height="14" ProgressBlocks="yes">
+          <Subscribe Event="SetProgress" Attribute="Progress"/>
+        </Control>
+      </Dialog>
+      <Dialog Id="MiniDone" Width="350" Height="137" Title="UXTU Mini Setup" NoMinimize="yes">
+        <Control Id="Header" Type="Text" X="16" Y="13" Width="318" Height="24" Text="{\MiniHeading}Setup complete"/>
+        <Control Id="Detail" Type="Text" X="16" Y="45" Width="318" Height="48" HideCondition='REMOVE~="ALL" OR MINICLEAN="1"' Text="Open UXTU Mini from the Start menu when you are ready."/>
+        <Control Id="Fresh" Type="Text" X="16" Y="45" Width="318" Height="48" Hidden="yes" ShowCondition='REMOVE~="ALL" OR MINICLEAN="1"' Text="Mini settings and sign-in tasks have been cleared. PawnIO is unchanged. Restart Windows to let firmware initialize the CPU."/>
+        <Control Id="Finish" Type="PushButton" X="259" Y="103" Width="75" Height="22" Text="Close" Default="yes" Cancel="yes">
+          <Publish Event="EndDialog" Value="Return"/>
+        </Control>
+      </Dialog>
+      <Dialog Id="MiniExit" Width="350" Height="137" Title="UXTU Mini Setup" NoMinimize="yes">
+        <Control Id="Header" Type="Text" X="16" Y="13" Width="318" Height="24" Text="{\MiniHeading}Setup cancelled"/>
+        <Control Id="Detail" Type="Text" X="16" Y="45" Width="318" Height="48" Text="Setup was cancelled."/>
+        <Control Id="Finish" Type="PushButton" X="259" Y="103" Width="75" Height="22" Text="Close" Default="yes" Cancel="yes">
+          <Publish Event="EndDialog" Value="Return"/>
+        </Control>
+      </Dialog>
+      <Dialog Id="MiniError" Width="350" Height="137" Title="UXTU Mini Setup" NoMinimize="yes">
+        <Control Id="Header" Type="Text" X="16" Y="13" Width="318" Height="24" Text="{\MiniHeading}Setup could not finish"/>
+        <Control Id="Detail" Type="Text" X="16" Y="45" Width="318" Height="48" Text="For helper errors, open Event Viewer &gt; Windows Logs &gt; Application. Find UXTU Mini Setup (event 1001) and check Details &gt; EventData."/>
+        <Control Id="Finish" Type="PushButton" X="259" Y="103" Width="75" Height="22" Text="Close" Default="yes" Cancel="yes">
+          <Publish Event="EndDialog" Value="Return"/>
+        </Control>
+      </Dialog>
+      <AdminUISequence>
+        <Show Dialog="MiniDone" OnExit="success"/>
+        <Show Dialog="MiniExit" OnExit="cancel"/>
+        <Show Dialog="MiniError" OnExit="error"/>
+      </AdminUISequence>
+      <InstallUISequence>
+        <Show Dialog="MiniProgress" Before="ExecuteAction" Condition="UILevel = 5"/>
+        <Show Dialog="MiniDone" OnExit="success"/>
+        <Show Dialog="MiniExit" OnExit="cancel"/>
+        <Show Dialog="MiniError" OnExit="error"/>
+        <Show Dialog="MiniChoice" After="LaunchConditions" Condition="UILevel = 5 AND NOT REMOVE AND NOT REINSTALL AND NOT PATCH AND (Installed OR WIX_UPGRADE_DETECTED OR MINI_PRIVATE_UPGRADE OR EXISTINGMINI OR MINIDATA OR MINIPREFS)"/>
+      </InstallUISequence>
+    </UI>
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="UXTU Mini"/>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder"/>
+    <Feature Id="Mini" Title="UXTU Mini" Level="1">
+      <Component Directory="INSTALLFOLDER" Guid="*">
+        <File Source="$(PackageRoot)\app\UXTU Mini.exe" KeyPath="yes">
+          <Shortcut Id="MiniShortcut" Directory="ProgramMenuFolder" Name="UXTU Mini" Advertise="yes"
+                    Icon="Mini.ico" WorkingDirectory="INSTALLFOLDER"/>
+        </File>
+      </Component>
+      <Files Directory="INSTALLFOLDER" Include="$(PackageRoot)\app\**">
+        <Exclude Files="$(PackageRoot)\app\UXTU Mini.exe" />
+      </Files>
+      <Files Directory="INSTALLFOLDER" Include="$(PackageRoot)\licenses\**" Subdirectory="licenses"/>
+      <Component Directory="INSTALLFOLDER" Guid="*"><File Source="$(PackageRoot)\README.md"/></Component>
+      <Component Directory="INSTALLFOLDER" Guid="*"><File Source="$(PackageRoot)\THIRD-PARTY-NOTICES.md"/></Component>
+      <Component Directory="INSTALLFOLDER" Guid="*"><File Source="$(PackageRoot)\LICENSE"/></Component>
+    </Feature>
+  </Package>
+</Wix>

@@ -1,0 +1,13 @@
+**/bin/
+**/obj/
+.vs/
+*.user
+artifacts/
+*.suo
+TestResults/
+
+# Local planning and review notes
+/PROPOSAL.md
+/IMPLEMENTATION-REVIEW*.md
+/PROPOSAL-REVIEW*.md
+/docs/implementation-review*.md

@@ -1,0 +1,11 @@
+<Project Sdk="WixToolset.Sdk/5.0.2">
+  <PropertyGroup>
+    <InstallerPlatform>x64</InstallerPlatform>
+    <OutputName>UXTU-Mini-$(Version)-win-x64</OutputName>
+    <DefineConstants>PackageRoot=$(PackageRoot);AppVersion=$(Version)</DefineConstants>
+    <RestorePackagesWithLockFile>false</RestorePackagesWithLockFile>
+  </PropertyGroup>
+  <Target Name="CheckMiniPayload" BeforeTargets="CoreCompile">
+    <Error Condition="!Exists('$(PackageRoot)\app\coreclr.dll')" Text="Build the self-contained payload with Build.ps1 -Package." />
+  </Target>
+</Project>

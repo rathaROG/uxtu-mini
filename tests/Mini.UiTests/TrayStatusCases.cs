@@ -1,0 +1,79 @@
+using System.Reflection;
+using System.Runtime.InteropServices;
+using UxtuMini.Platform;
+
+internal static class TrayStatusCases
+{
+    // No tray, HWND, shell calls or live notifications.
+    internal static int Run()
+    {
+        int checks = 0;
+        void Check(bool success, string name)
+        {
+            if (!success) throw new InvalidOperationException("Tray feedback: " + name);
+            checks++;
+        }
+
+        var feedback = new TrayFeedback();
+        Check(feedback.Tip == "UXTU Mini" && feedback.Warning(true) == null, "startup");
+        var tips = new HashSet<string>();
+        foreach (var status in Enum.GetValues<TrayReapplyStatus>())
+        {
+            var item = new TrayFeedback();
+            item.Update(status, "Boot changed.", hidden: true);
+            Check(tips.Add(item.Tip) && item.Tip.StartsWith("UXTU Mini") && item.Tip.Length < 64,
+                $"distinct tooltip fits balloon title for {status}");
+            bool warning = status is TrayReapplyStatus.Skipped or TrayReapplyStatus.Failed or
+                TrayReapplyStatus.Disabled or TrayReapplyStatus.Check;
+            Check(item.Warning(true) == (warning ? "Boot changed." : null), $"only hidden problems notify for {status}");
+            Check(item.Warning(false) == null && item.Warning(true) == null,
+                $"opening Mini cancels a pending warning for {status}");
+            item.Update(status, "Other issue.", hidden: false);
+            Check(item.Warning(true) == null, $"visible result stays silent when minimized for {status}");
+        }
+
+        feedback.Update(TrayReapplyStatus.Accepted, null, true);
+        Check(feedback.Tip.Contains("unverified"), "firmware acceptance is labelled unverified");
+        feedback.Update(TrayReapplyStatus.UserSkipped, null, true);
+        Check(feedback.Tip.Contains("You skipped") && feedback.Warning(true) == null,
+            "a deliberate Skip or Shift is tooltip only");
+        feedback.Update(TrayReapplyStatus.Skipped, "Countdown cancelled.", true);
+        string tip = feedback.Tip;
+        Check(feedback.Warning(true) == "Countdown cancelled." && feedback.Warning(true) == "Countdown cancelled.",
+            "retry while Explorer is starting");
+        int first = feedback.Generation;
+        feedback.Published(first);
+        Check(feedback.Warning(true) == null && feedback.Tip == tip &&
+            !feedback.Update(TrayReapplyStatus.Skipped, "Countdown cancelled.", true),
+            "Explorer restart or duplicate result retains only the tip");
+        feedback.Update(TrayReapplyStatus.Disabled, "Protection changed.", true);
+        Check(feedback.Warning(true) == null && feedback.Tip != tip, "at most one warning while continuously hidden");
+        feedback.Opened();
+        Check(feedback.Warning(true) == null, "opening and hiding does not replay a past warning");
+        feedback.Update(TrayReapplyStatus.Check, "Check temperature after sleep.", true);
+        feedback.Published(first);
+        Check(feedback.Warning(true) == "Check temperature after sleep.",
+            "a late shell reply cannot consume the next warning after opening Mini");
+        feedback.Published(feedback.Generation);
+        feedback.Update(TrayReapplyStatus.Check, "Another wake.", true);
+        Check(feedback.Warning(true) == null, "a second warning waits for another open");
+
+        var pending = new TrayFeedback();
+        pending.Update(TrayReapplyStatus.Failed, null, true);
+        Check(!string.IsNullOrEmpty(pending.Warning(true)), "fallback message");
+        pending.Opened();
+        Check(pending.Warning(true) == null, "opening Mini clears pending messages before a tray retry");
+        pending.Update(TrayReapplyStatus.Failed, "  A\0B\nC\rD  ", true);
+        Check(pending.Warning(true) == "A B C D", "single-line shell message");
+        pending.Update(TrayReapplyStatus.Failed, new string('x', 253) + "🔧 more", true);
+        Check(pending.Warning(true) == new string('x', 253) + "…", "no split UTF-16 surrogate pair");
+        pending.Update(TrayReapplyStatus.Enabled, null, true);
+        Check(pending.Warning(true) == null, "fresh approval supersedes an unsent warning");
+
+        var layout = typeof(Tray).GetNestedType("NotifyIconData", BindingFlags.NonPublic)!;
+        Check(Marshal.SizeOf(layout) == 976 && Marshal.OffsetOf(layout, "Info") == 304 &&
+            Marshal.OffsetOf(layout, "InfoTitle") == 820 && Marshal.OffsetOf(layout, "InfoFlags") == 948,
+            "x64 NOTIFYICONDATAW layout");
+        return checks;
+    }
+}

@@ -1,0 +1,68 @@
+namespace UxtuMini.Core;
+
+/// <summary>A pending record must survive process failure, including a failed completion write.</summary>
+public interface IWriteJournal
+{
+    string? BlockReason();
+    void Begin(CpuIdentity cpu, TuneRequest? request);
+    void Complete(bool uncertain, IReadOnlyList<OperationResult> results);
+}
+
+/// <summary>Manual requests only. Call synchronously on one worker while holding the machine-wide lock.</summary>
+public sealed class TuningSession(ICpuAdapter device, CpuIdentity cpu, IWriteJournal journal, Func<string?> conflict)
+{
+    private bool blocked;
+    public bool CanRestore => !blocked && device.CanRestore;
+
+    public static void Validate(Capabilities capabilities, TuneRequest request)
+    {
+        if (request is { Core: null, Cache: null, Temperature: null })
+            throw new ArgumentException("Select at least one change.");
+        Check(capabilities.Core, request.Core, "CPU voltage");
+        Check(capabilities.Cache, request.Cache, "Cache voltage");
+        Check(capabilities.Temperature, request.Temperature, "Temperature");
+        if (request.Core > 0 || request.Cache > 0)
+            throw new ArgumentException("Positive offsets are disabled in this release.");
+        static void Check(ControlRange range, int? value, string name)
+        {
+            if (value is int n && !range.Allows(n))
+                throw new ArgumentException(range.Unavailable ?? $"{name} must be between {range.Min} and {range.Max}.");
+        }
+    }
+
+    public IReadOnlyList<OperationResult> Execute(TuneRequest? request, Func<bool>? stillAllowed = null)
+    {
+        if (blocked) return Unsent("State unknown. Restart Windows before tuning again.");
+        try
+        {
+            if ((journal.BlockReason() ?? conflict()) is string reason) return Unsent(reason);
+            if (request != null) Validate(device.ProbeFor(request), request);
+            else if (!CanRestore) return Unsent("No valid restore snapshot.");
+            if (stillAllowed != null && !stillAllowed()) return Unsent("Request cancelled before dispatch.");
+            journal.Begin(cpu, request);
+        }
+        catch (Exception ex) { return Unsent(ex.Message); }
+
+        IReadOnlyList<OperationResult> results = [];
+        try
+        {
+            results = stillAllowed != null && !stillAllowed() ? Unsent("Request cancelled before dispatch.")
+                : request == null ? device.Restore() : device.Apply(request);
+            if (results.Count == 0) throw new InvalidOperationException("No result from the CPU adapter.");
+            blocked = results.Any(r => r.Status == Outcome.Unknown);
+            journal.Complete(blocked, results);
+            return results;
+        }
+        catch (Exception ex)
+        {
+            // The durable pending record remains. Never blindly repeat a possibly sent command.
+            blocked = true;
+            return [.. results, new(results.Count > 0 ? "Recovery" : "CPU", Outcome.Unknown,
+                ex.Message + " Restart Windows before trying again.")];
+        }
+    }
+
+    public void Invalidate() => device.Invalidate();
+
+    private static OperationResult[] Unsent(string reason) => [new("CPU", Outcome.NotSent, reason)];
+}
