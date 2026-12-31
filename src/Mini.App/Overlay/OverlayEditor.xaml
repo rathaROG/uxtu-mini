@@ -13,11 +13,26 @@
             <Setter Property="FontSize" Value="16"/>
             <Setter Property="VerticalAlignment" Value="Center"/>
         </Style>
-        <Style x:Key="ReadingGroup" TargetType="TextBlock" BasedOn="{StaticResource OverlayValue}">
+        <Style x:Key="ReadingFrame" TargetType="Border">
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="7"/>
+            <Setter Property="Margin" Value="0,10,0,0"/>
+            <Setter Property="Padding" Value="11,11,5,4"/>
+        </Style>
+        <Style x:Key="ReadingGroup" TargetType="TextBlock">
             <Setter Property="FontWeight" Value="SemiBold"/>
             <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
-            <Setter Property="Margin" Value="0,16,0,3"/>
-            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Background" Value="{DynamicResource CardBrush}"/>
+            <Setter Property="HorizontalAlignment" Value="Left"/>
+            <Setter Property="VerticalAlignment" Value="Top"/>
+            <Setter Property="Margin" Value="7,0,0,0"/>
+            <Setter Property="Padding" Value="5,0"/>
+            <Style.Triggers>
+                <Trigger Property="IsEnabled" Value="False">
+                    <Setter Property="Foreground" Value="{DynamicResource SecondaryBrush}"/>
+                </Trigger>
+            </Style.Triggers>
         </Style>
     </UserControl.Resources>
     <StackPanel>
@@ -61,30 +76,46 @@
                 <WrapPanel x:Name="Corners" Margin="0,7,0,0"/>
                 <Grid Margin="0,10,0,0" Style="{StaticResource OverlayValue}">
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="78"/>
+                        <ColumnDefinition Width="96"/>
                         <ColumnDefinition/>
-                        <ColumnDefinition Width="78"/>
+                        <ColumnDefinition Width="68"/>
                     </Grid.ColumnDefinitions>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="42"/>
                         <RowDefinition Height="42"/>
                         <RowDefinition Height="42"/>
+                        <RowDefinition Height="42"/>
+                        <RowDefinition Height="42"/>
                     </Grid.RowDefinitions>
-                    <TextBlock Text="Scale" VerticalAlignment="Center"/>
-                    <TextBlock Text="Opacity" Grid.Row="1" VerticalAlignment="Center"/>
-                    <TextBlock Text="Refresh" Grid.Row="2" VerticalAlignment="Center"/>
-                    <Slider x:Name="Scale" Grid.Column="1" Style="{DynamicResource TuningSlider}" Minimum="50" Maximum="200"
+                    <TextBlock Text="Max width" VerticalAlignment="Center"/>
+                    <TextBlock Text="Edge margin" Grid.Row="1" VerticalAlignment="Center"/>
+                    <TextBlock Text="Scale" Grid.Row="2" VerticalAlignment="Center"/>
+                    <TextBlock Text="Opacity" Grid.Row="3" VerticalAlignment="Center"/>
+                    <TextBlock Text="Refresh" Grid.Row="4" VerticalAlignment="Center"/>
+                    <Slider x:Name="WidthLimit" Grid.Column="1" Style="{DynamicResource TuningSlider}"
+                        Minimum="10" Maximum="100" SmallChange="1" LargeChange="10"
+                        ToolTip="Readings wrap at this percentage of the display width."
+                        AutomationProperties.Name="Maximum overlay width in percent of the display" ValueChanged="Adjust"/>
+                    <Slider x:Name="EdgeMargin" Grid.Column="1" Grid.Row="1" Style="{DynamicResource TuningSlider}"
+                        Minimum="5" Maximum="500" SmallChange="1" LargeChange="10"
+                        ToolTip="Distance from the top or bottom edge, based on the selected position."
+                        AutomationProperties.Name="Vertical edge margin in pixels" ValueChanged="Adjust"/>
+                    <Slider x:Name="Scale" Grid.Column="1" Grid.Row="2" Style="{DynamicResource TuningSlider}" Minimum="50" Maximum="200"
                         AutomationProperties.Name="Scale in percent" ValueChanged="Adjust"/>
-                    <Slider x:Name="Alpha" Grid.Column="1" Grid.Row="1" Style="{DynamicResource TuningSlider}" Minimum="25" Maximum="100"
+                    <Slider x:Name="Alpha" Grid.Column="1" Grid.Row="3" Style="{DynamicResource TuningSlider}" Minimum="25" Maximum="100"
                         AutomationProperties.Name="Opacity in percent" ValueChanged="Adjust"/>
-                    <Slider x:Name="Refresh" Grid.Column="1" Grid.Row="2" Style="{DynamicResource TuningSlider}"
+                    <Slider x:Name="Refresh" Grid.Column="1" Grid.Row="4" Style="{DynamicResource TuningSlider}"
                         Minimum="100" Maximum="5000" SmallChange="100" LargeChange="500" TickFrequency="100"
                         AutomationProperties.Name="Refresh interval in milliseconds" ValueChanged="Adjust"/>
-                    <TextBlock Grid.Column="2" Text="{Binding Value, ElementName=Scale, StringFormat={}{0:0}%}"
+                    <TextBlock Grid.Column="2" Text="{Binding Value, ElementName=WidthLimit, StringFormat={}{0:0}%}"
                                HorizontalAlignment="Right" VerticalAlignment="Center"/>
-                    <TextBlock Grid.Column="2" Grid.Row="1" Text="{Binding Value, ElementName=Alpha, StringFormat={}{0:0}%}"
+                    <TextBlock Grid.Column="2" Grid.Row="1" Text="{Binding Value, ElementName=EdgeMargin, StringFormat={}{0:0} px}"
                                HorizontalAlignment="Right" VerticalAlignment="Center"/>
-                    <TextBlock Grid.Column="2" Grid.Row="2" Text="{Binding Value, ElementName=Refresh, StringFormat={}{0:0} ms}"
+                    <TextBlock Grid.Column="2" Grid.Row="2" Text="{Binding Value, ElementName=Scale, StringFormat={}{0:0}%}"
+                               HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                    <TextBlock Grid.Column="2" Grid.Row="3" Text="{Binding Value, ElementName=Alpha, StringFormat={}{0:0}%}"
+                               HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                    <TextBlock Grid.Column="2" Grid.Row="4" Text="{Binding Value, ElementName=Refresh, StringFormat={}{0:0} ms}"
                                HorizontalAlignment="Right" VerticalAlignment="Center"/>
                 </Grid>
                 <Button x:Name="ResetDisplayButton" Style="{DynamicResource Link}" HorizontalAlignment="Left" Click="ResetDisplay"
@@ -98,22 +129,49 @@
                     <TextBlock Style="{StaticResource Heading}" x:Name="ReadingsSummary"/>
                 </DockPanel>
                 <StackPanel x:Name="Groups">
-                    <TextBlock Text="Frames" Style="{StaticResource ReadingGroup}"/>
-                    <WrapPanel x:Name="FrameFields"/>
-                    <TextBlock Text="CPU" Style="{StaticResource ReadingGroup}"/>
-                    <WrapPanel x:Name="CpuFields"/>
-                    <DockPanel Margin="0,6,0,0">
-                        <ToggleButton x:Name="DedicatedGpu" Style="{StaticResource Switch}" DockPanel.Dock="Right"
-                                      Click="SelectGpu" AutomationProperties.Name="Dedicated GPU only"
-                                      ToolTip="When off, the overlay follows the busiest GPU."
-                                      AutomationProperties.HelpText="When off, the overlay follows the busiest GPU."/>
-                        <TextBlock x:Name="DedicatedLabel" Text="Dedicated only" DockPanel.Dock="Right" Style="{StaticResource OverlayValue}"
-                                   VerticalAlignment="Center" Margin="8,0" Foreground="{DynamicResource SecondaryBrush}"/>
-                        <TextBlock Text="GPU" Style="{StaticResource ReadingGroup}" Margin="0"/>
-                    </DockPanel>
-                    <WrapPanel x:Name="GpuFields"/>
-                    <TextBlock Text="System" Style="{StaticResource ReadingGroup}"/>
-                    <WrapPanel x:Name="SystemFields"/>
+                    <StackPanel.Resources>
+                        <Style TargetType="CheckBox" BasedOn="{StaticResource {x:Type CheckBox}}">
+                            <Setter Property="MinHeight" Value="32"/>
+                            <Setter Property="LayoutTransform">
+                                <Setter.Value>
+                                    <ScaleTransform ScaleX="0.875" ScaleY="0.875"/>
+                                </Setter.Value>
+                            </Setter>
+                        </Style>
+                    </StackPanel.Resources>
+                    <Grid Margin="0,8,0,0">
+                        <Border Style="{StaticResource ReadingFrame}">
+                            <UniformGrid x:Name="FrameFields" Columns="3" AutomationProperties.Name="Frames"/>
+                        </Border>
+                        <TextBlock Text="Frames" Style="{StaticResource ReadingGroup}"/>
+                    </Grid>
+                    <Grid Margin="0,8,0,0">
+                        <Border Style="{StaticResource ReadingFrame}">
+                            <UniformGrid x:Name="CpuFields" Columns="3" AutomationProperties.Name="CPU"/>
+                        </Border>
+                        <TextBlock Text="CPU" Style="{StaticResource ReadingGroup}"/>
+                    </Grid>
+                    <Grid Margin="0,6,0,0">
+                        <Border Style="{StaticResource ReadingFrame}" Margin="0,13,0,0" Padding="11,13,5,4">
+                            <UniformGrid x:Name="GpuFields" Columns="3" AutomationProperties.Name="GPU"/>
+                        </Border>
+                        <TextBlock Text="GPU" Style="{StaticResource ReadingGroup}" Margin="7,3,0,0"/>
+                        <DockPanel HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,0,7,0"
+                                   Background="{DynamicResource CardBrush}">
+                            <ToggleButton x:Name="DedicatedGpu" Style="{StaticResource Switch}" DockPanel.Dock="Right" MinHeight="26"
+                                          Click="SelectGpu" AutomationProperties.Name="Dedicated GPU only"
+                                          ToolTip="When off, the overlay follows the busiest GPU."
+                                          AutomationProperties.HelpText="When off, the overlay follows the busiest GPU."/>
+                            <TextBlock x:Name="DedicatedLabel" Text="Dedicated only" Style="{StaticResource OverlayValue}"
+                                       VerticalAlignment="Center" Margin="8,0" Foreground="{DynamicResource SecondaryBrush}"/>
+                        </DockPanel>
+                    </Grid>
+                    <Grid Margin="0,8,0,0">
+                        <Border Style="{StaticResource ReadingFrame}">
+                            <UniformGrid x:Name="SystemFields" Columns="3" AutomationProperties.Name="System"/>
+                        </Border>
+                        <TextBlock Text="System" Style="{StaticResource ReadingGroup}"/>
+                    </Grid>
                 </StackPanel>
             </StackPanel>
         </Border>

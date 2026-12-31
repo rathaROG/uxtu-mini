@@ -227,7 +227,7 @@ internal static class Program
             }
             if (showOverlay)
             {
-                var readings = editor.Groups.Children.OfType<WrapPanel>().SelectMany(g => g.Children.OfType<CheckBox>());
+                var readings = ReadingGroups(editor).SelectMany(g => g.Children.OfType<CheckBox>());
                 var gpu = readings.Single(c => System.Windows.Automation.AutomationProperties.GetName(c) == "GPU Temperature");
                 Check(gpu.IsChecked == true && readings.Count(c => c.IsChecked == true) == 4, "GPU temperature checked by default");
                 var cpuName = readings.Single(c => c.Content.ToString() == "CPU name");
@@ -235,8 +235,22 @@ internal static class Program
                 Check(cpuName.IsChecked == false && gpuName.IsChecked == false && editor.DedicatedGpu.IsChecked == false,
                     "Both names default off and Auto is selected");
                 var card = (Border)((StackPanel)editor.Groups.Parent).Parent;
-                card.Measure(new Size(528, double.PositiveInfinity));
-                DrawElement(card, w.Background, "overlay-readings", (int)Math.Ceiling(card.DesiredSize.Height), 528);
+                double originalWidth = w.Width;
+                foreach (int width in new[] { 460, 576 })
+                {
+                    w.Width = width;
+                    w.UpdateLayout();
+                    w.DetailScroll.ScrollToEnd();
+                    w.UpdateLayout();
+                    string suffix = width == 460 ? "-compact" : "";
+                    Draw(w, "overlay-readings-page" + suffix, width: width);
+                    DrawElement(card, w.Background, "overlay-readings" + suffix,
+                        (int)Math.Ceiling(card.DesiredSize.Height), (int)Math.Round(card.ActualWidth));
+                    CheckReadingLayout(editor, card, width);
+                }
+                w.Width = originalWidth;
+                w.DetailScroll.ScrollToHome();
+                w.UpdateLayout();
                 Set(cpuName, true);
                 Check(prefs.Overlay.Readings == (Metric.Default | Metric.CpuName), "CPU name only");
                 Set(gpuName, true);
@@ -244,7 +258,8 @@ internal static class Program
                 editor.DedicatedGpu.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Check(prefs.Overlay.Readings == (Metric.Default | Metric.CpuName | Metric.GpuName) && prefs.Overlay.DedicatedGpuOnly,
                     "GPU source is independent of name visibility");
-                DrawElement(card, w.Background, "overlay-readings-on", (int)Math.Ceiling(card.DesiredSize.Height), 528);
+                DrawElement(card, w.Background, "overlay-readings-on", (int)Math.Ceiling(card.DesiredSize.Height),
+                    (int)Math.Round(card.ActualWidth));
                 Check(editor.DedicatedLabel.Text == "Dedicated only" &&
                     editor.DedicatedLabel.TranslatePoint(new Point(editor.DedicatedLabel.ActualWidth, 0), card).X <
                     editor.DedicatedGpu.TranslatePoint(new Point(), card).X, "Dedicated only label precedes the switch");
@@ -262,6 +277,16 @@ internal static class Program
                 Check(positions.Length == 5 && (Corner)positions[1].Tag == Corner.TopCenter, "Top center beside top left");
                 Click(positions[1]);
                 Check(prefs.Overlay.Position == Corner.TopCenter && editor.Alpha.Value == 50, "Select top center and use default opacity");
+                Check(editor.WidthLimit is { Minimum: 10, Maximum: 100, Value: 50, SmallChange: 1 } &&
+                    editor.EdgeMargin is { Minimum: 5, Maximum: 500, Value: 16, SmallChange: 1 },
+                    "Display sliders use the full width and edge margin ranges with fine adjustment");
+                var beforeSize = prefs.Overlay;
+                editor.WidthLimit.Value = 70;
+                Check(prefs.Overlay == (beforeSize with { MaxWidthPercent = 70 }), "Changing max width saves only the width");
+                editor.EdgeMargin.Value = 48;
+                Check(prefs.Overlay == (beforeSize with { MaxWidthPercent = 70, EdgeMarginPx = 48 }),
+                    "Changing edge margin preserves the width and all other settings");
+                Draw(w, "overlay-display-controls");
                 editor.Alpha.Value = 78;
                 Check(prefs.Overlay.OpacityPercent == 78, "Change opacity");
                 Set(editor.Enable, false);
@@ -274,6 +299,7 @@ internal static class Program
                     editor.Enable.IsChecked == false, "Disabling the master changes only the overlay enabled preference");
                 Set(w.OverlayMaster, true);
                 Check(prefs.Overlay == savedOverlay && editor.OverlaySwitch.IsChecked == true &&
+                    editor.WidthLimit is { Value: 70, IsEnabled: true } && editor.EdgeMargin is { Value: 48, IsEnabled: true } &&
                     editor.Alpha.Value == 78 && !editor.PreviewButton.IsVisible,
                     "Re-enabling restores display options without starting a preview or re-enabling shortcuts");
                 Set(editor.OverlaySwitch, false);
@@ -282,8 +308,9 @@ internal static class Program
                 Set(editor.OverlaySwitch, true);
                 Click(editor.ResetDisplayButton);
                 Check(prefs.Overlay is { Position: Corner.TopLeft, OpacityPercent: 50, Enabled: true,
-                    ShowOnStartup: true, GlobalShortcuts: false },
-                    "Reset display keeps visibility preferences");
+                    MaxWidthPercent: 50, EdgeMarginPx: 16, ShowOnStartup: true, GlobalShortcuts: false } &&
+                    editor.WidthLimit.Value == 50 && editor.EdgeMargin.Value == 16,
+                    "Reset display restores max width and edge margin while keeping visibility preferences");
             }
             Click(w.OverlayButton);
             Check(!editor.OverlaySwitch.IsVisible && !w.OverlayMaster.IsVisible && w.Home.IsVisible && adapter.Count == 0,
@@ -384,11 +411,51 @@ internal static class Program
             "Rebinding both shortcuts leaves the master, startup choice and hidden HUD alone");
     }
 
+    private static UniformGrid[] ReadingGroups(OverlayEditor editor) =>
+        [editor.FrameFields, editor.CpuFields, editor.GpuFields, editor.SystemFields];
+
+    private static void CheckReadingLayout(OverlayEditor editor, Border card, int width)
+    {
+        var groups = ReadingGroups(editor);
+        Check(groups.Length == 4 && groups.Sum(g => g.Children.Count) == 23 && card.ActualHeight < 460,
+            $"All 23 readings fit the compact card at {width}");
+        var gpuHeader = (FrameworkElement)editor.DedicatedGpu.Parent;
+        var cpuFrame = (Border)editor.CpuFields.Parent;
+        Check(gpuHeader.TranslatePoint(new Point(), cpuFrame).Y >= cpuFrame.ActualHeight &&
+            gpuHeader.TranslatePoint(new Point(0, gpuHeader.ActualHeight), editor.GpuFields).Y <= 0,
+            $"Dedicated only clears the CPU border and GPU checkboxes at {width}");
+        foreach (var group in groups)
+        {
+            Check(group.Parent is Border { BorderBrush: not null } frame &&
+                frame.BorderThickness == new Thickness(1) && frame.ActualWidth > group.ActualWidth &&
+                frame.ActualHeight > group.ActualHeight, $"A separate border surrounds {group.Name} at {width}");
+            Check(group.Columns == 3 && group.Children.Count >= 3, $"Three columns for {group.Name} at {width}");
+            for (int i = 0; i < group.Children.Count; i++)
+            {
+                var field = (CheckBox)group.Children[i];
+                var slot = LayoutInformation.GetLayoutSlot(field);
+                var mark = (Border)field.Template.FindName("Mark", field);
+                var box = mark.TransformToAncestor(group).TransformBounds(new Rect(mark.RenderSize));
+                Check(slot.Height is >= 24 and <= 30 && box.Width is >= 14 and <= 16.5 &&
+                    Math.Abs(slot.Left - (i % 3) * group.ActualWidth / 3) <= 1 &&
+                    Math.Abs(slot.Top - (i / 3) * slot.Height) <= 2,
+                    $"{width}: {field.Content} has a compact marker and aligned click area");
+                var text = new TextBlock { Text = field.Content.ToString(), FontFamily = field.FontFamily,
+                    FontSize = field.FontSize, FontWeight = field.FontWeight };
+                text.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                var label = (ContentPresenter)((DockPanel)mark.Parent).Children[1];
+                Check(text.DesiredSize.Width <= label.ActualWidth + 1,
+                    $"{width}: {field.Content} fits its column ({text.DesiredSize.Width} vs {label.ActualWidth})");
+            }
+        }
+    }
+
     private static void CheckOverlayDisabled(MainWindow window, OverlayEditor editor)
     {
         Check(window.OverlayMaster.IsEnabled && window.OverlayMaster.IsChecked == false &&
             !window.EditorHost.IsEnabled && !editor.OverlaySwitch.IsEnabled && editor.OverlaySwitch.IsChecked == false &&
             !editor.Enable.IsEnabled && !editor.AtStartup.IsEnabled && !editor.PreviewButton.IsEnabled &&
+            !editor.WidthLimit.IsEnabled && !editor.EdgeMargin.IsEnabled &&
             !editor.Scale.IsEnabled && !editor.Alpha.IsEnabled && !editor.Refresh.IsEnabled &&
             !editor.Groups.IsEnabled && !editor.DedicatedGpu.IsEnabled && !editor.WindowKey.IsEnabled && !editor.ContentsKey.IsEnabled,
             "The disabled master stops the HUD and locks the whole editor, including preview");
@@ -434,6 +501,23 @@ internal static class Program
                 Left(w.OverlayMaster) + w.OverlayMaster.ActualWidth <= width,
                 $"{name}: the overlay master fits to the right of the page title");
             var editor = (OverlayEditor)w.EditorHost.Content;
+            Slider[] sliders = [editor.WidthLimit, editor.EdgeMargin, editor.Scale, editor.Alpha, editor.Refresh];
+            Check(sliders.All(slider => slider.ActualWidth > 0 && Math.Abs(Left(slider) - Left(editor.Scale)) <= 1 &&
+                Math.Abs(Right(slider) - Right(editor.Scale)) <= 1), $"{name}: all display sliders align");
+            var display = (Grid)editor.WidthLimit.Parent;
+            foreach (var (slider, title, expected) in new[]
+            {
+                (editor.WidthLimit, "Max width", $"{editor.WidthLimit.Value:0}%"),
+                (editor.EdgeMargin, "Edge margin", $"{editor.EdgeMargin.Value:0} px")
+            })
+            {
+                var texts = display.Children.OfType<TextBlock>().Where(t => Grid.GetRow(t) == Grid.GetRow(slider));
+                var label = texts.Single(t => Grid.GetColumn(t) == 0);
+                var value = texts.Single(t => Grid.GetColumn(t) == 2);
+                Check(label.Text == title && value.Text == expected && Right(label) <= Left(slider) + 1 &&
+                    Right(slider) <= Left(value) + 1 && Math.Abs(Right(value) - Right(display)) <= 1 &&
+                    Math.Abs(Middle(slider) - Middle(value)) <= 1, $"{name}: {title} shows {expected} beside its slider");
+            }
             ToggleButton[] switches = [editor.OverlaySwitch, editor.Enable, editor.AtStartup];
             Check(switches.All(toggle => editor.ShowPanel.IsAncestorOf(toggle) &&
                 toggle.GetType() == typeof(ToggleButton) && toggle.Style == w.FindResource("Switch")) &&
@@ -545,6 +629,14 @@ internal static class Program
             Check(Preferences.ReadFrom(file).CloseMode == "Tray", "Missing close preference defaults to tray");
             Check(Preferences.ReadFrom(file).Overlay is { Position: Corner.TopRight, OpacityPercent: 95, Readings: (Metric)67 },
                 "Preserve existing display preferences and saved selection");
+            Check(Preferences.ReadFrom(file).Overlay is { MaxWidthPercent: 50, EdgeMarginPx: 16 },
+                "Preferences without width and margin receive the display defaults");
+            File.WriteAllText(file, """{"Overlay":{"MaxWidthPercent":-1,"EdgeMarginPx":501}}""");
+            Check(Preferences.ReadFrom(file).Overlay is { MaxWidthPercent: 10, EdgeMarginPx: 500 },
+                "Clamp narrow widths and large margins independently");
+            File.WriteAllText(file, """{"Overlay":{"MaxWidthPercent":101,"EdgeMarginPx":0}}""");
+            Check(Preferences.ReadFrom(file).Overlay is { MaxWidthPercent: 100, EdgeMarginPx: 5 },
+                "Clamp wide widths and small margins independently");
             Check(Preferences.ReadFrom(file).ColorVibe == "Mint Aura", "Original colors on upgrade");
             File.WriteAllText(file, """{"Theme":"Dark","ColorVibe":"unknown"}""");
             Check(Preferences.ReadFrom(file) is { Theme: "Dark", ColorVibe: "Mint Aura" }, "Unknown palette fallback");
@@ -559,10 +651,10 @@ internal static class Program
             Check(Preferences.ReadFrom(file).Overlay is { Readings: Metric.Default, DedicatedGpuOnly: false, GlobalShortcuts: true },
                 "Existing preferences start with names off, Auto and global shortcuts selected");
             var names = new OverlayOptions { Readings = Metric.GpuName | Metric.CpuName, DedicatedGpuOnly = true,
-                Enabled = false, GlobalShortcuts = false, ShowOnStartup = true };
+                Enabled = false, GlobalShortcuts = false, ShowOnStartup = true, MaxWidthPercent = 73, EdgeMarginPx = 127 };
             AtomicFile.Write(file, new Preferences { Overlay = names });
             Check(Preferences.ReadFrom(file).Overlay == names,
-                "Names, GPU source, shortcut and startup choices survive a restart with the overlay off");
+                "Names, GPU source, display sliders, shortcuts and startup choices survive a restart with the overlay off");
             File.WriteAllText(file, """{"Theme":"bogus","CloseMode":"bad","AutoApply":true,"Overlay":{"RefreshMs":-30}}""");
             Check(Preferences.ReadFrom(file) is { Theme:"System", CloseMode:"Tray", Overlay.RefreshMs:100 }, "Normalize preferences");
             var one = Guid.NewGuid().ToString("N");
@@ -2015,7 +2107,7 @@ internal static class Program
 
         var hud = new OverlayHud();
         hud.Update(new OverlayOptions { Readings = Metric.Fps | Metric.GpuGraph }, SensorData.Demo, null, null);
-        var strip = (WrapPanel)((StackPanel)((Border)hud.Content).Child).Children[0];
+        var strip = (Panel)((StackPanel)((Border)((Viewbox)hud.Content).Child).Child).Children[0];
         var fps = (TextBlock)((StackPanel)((Border)strip.Children[0]).Child).Children[0];
         var graph = (Grid)((StackPanel)((Border)strip.Children[1]).Child).Children[1];
         var line = (System.Windows.Shapes.Polyline)graph.Children[0];
@@ -2064,12 +2156,12 @@ internal static class Program
 
     private static void Hud()
     {
-        Check(OverlayHud.Coordinates(Corner.TopCenter, 0, 0, 1920, 1040, 350, 52) == (785, 16), "Center HUD");
-        Check(OverlayHud.Coordinates(Corner.TopCenter, 0, 0, 1920, 1040, 740, 52) == (590, 16), "Recenter wider HUD");
-        Check(OverlayHud.Coordinates(Corner.TopCenter, -2560, -1440, 0, 0, 400, 80) == (-1480, -1424), "Negative monitor origin");
-        Check(OverlayHud.Coordinates(Corner.BottomRight, 0, 0, 1920, 1040, 350, 52) == (1554, 972), "Existing corner");
+        Check(OverlayHud.Coordinates(Corner.TopCenter, 0, 0, 1920, 1040, 350, 52, 16) == (785, 16), "Center HUD");
+        Check(OverlayHud.Coordinates(Corner.TopCenter, 0, 0, 1920, 1040, 740, 52, 16) == (590, 16), "Recenter wider HUD");
+        Check(OverlayHud.Coordinates(Corner.TopCenter, -2560, -1440, 0, 0, 400, 80, 16) == (-1480, -1424), "Negative monitor origin");
+        Check(OverlayHud.Coordinates(Corner.BottomRight, 0, 0, 1920, 1040, 350, 52, 16) == (1554, 972), "Existing corner");
         var hud = new OverlayHud("Intel Core i7-8750H");
-        var bar = (Border)hud.Content;
+        var bar = (Border)((Viewbox)hud.Content).Child;
         hud.Update(new OverlayOptions(), SensorData.Demo, new FrameSample(144, 6.94, 122, 91), "DXGI");
         Check(hud.Opacity == (SystemParameters.HighContrast ? 1 : 0.5), "HUD applies the default unless high contrast is active");
         bar.Measure(new Size(1000,300));
@@ -2101,6 +2193,95 @@ internal static class Program
         bar.Measure(new Size(576, 1000));
         Check(bar.DesiredSize.Height > 100, "Optional readings and missing values");
         hud.Close();
+        HudLayout();
+    }
+
+    private static void HudLayout()
+    {
+        foreach (var corner in Enum.GetValues<Corner>())
+        {
+            bool bottom = corner is Corner.BottomLeft or Corner.BottomRight;
+            int expectedX = corner == Corner.TopCenter ? -1160 :
+                corner is Corner.TopRight or Corner.BottomRight ? -416 : -1904;
+            foreach (int margin in new[] { 5, 16, 48, 500 })
+            {
+                var point = OverlayHud.Coordinates(corner, -1920, -1080, 0, -40, 400, 80, margin);
+                Check(point == (expectedX, bottom ? -120 - margin : -1080 + margin),
+                    $"{corner} uses a {margin}px vertical margin and independent horizontal alignment");
+            }
+            var limited = OverlayHud.Coordinates(corner, 0, 0, 1024, 600, 400, 480, 500);
+            Check(limited.Y == (bottom ? 0 : 120), "A large margin cannot push the HUD past the opposite edge");
+        }
+
+        Theme.Apply("Dark", "Ice Cool");
+        var hud = new OverlayHud("Intel Core Ultra 7 258V");
+        var surface = (Viewbox)hud.Content;
+        var options = new OverlayOptions { Position = Corner.TopCenter, OpacityPercent = 100,
+            Readings = Metric.Default | Metric.CpuLoad | Metric.GpuLoad };
+        Size Layout(OverlayOptions display, int monitorWidth, int workWidth, int workHeight, double dpi = 1)
+        {
+            hud.Update(display, SensorData.Demo, new FrameSample(144, 6.94, 122, 91), "DXGI");
+            hud.FitToDisplay(monitorWidth, workWidth, workHeight, new DpiScale(dpi, dpi));
+            // Let WPF propagate a new WrapPanel size through the existing visual tree.
+            surface.UpdateLayout();
+            surface.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            var size = surface.DesiredSize;
+            surface.Arrange(new Rect(size));
+            surface.UpdateLayout();
+            Check(size.Width > 0 && size.Height > 0 &&
+                  size.Width * dpi <= Math.Min(workWidth - 32, monitorWidth * display.MaxWidthPercent / 100d) + 1 &&
+                  size.Height * dpi <= workHeight + 1,
+                $"Overlay fits at {monitorWidth}px, {dpi} DPI scale, {display.MaxWidthPercent}% width, {display.ScalePercent}% scale");
+            return size;
+        }
+        try
+        {
+            var wide = Layout(options with { MaxWidthPercent = 70 }, 1280, 1280, 720);
+            var narrow = Layout(options with { MaxWidthPercent = 30 }, 1280, 1280, 720);
+            Check(narrow.Height > wide.Height && narrow.Width < wide.Width, $"Narrowing the limit wraps readings: {wide} to {narrow}");
+            var strip = (Panel)((StackPanel)((Border)surface.Child).Child).Children[0];
+            var rows = strip.Children.OfType<Border>().GroupBy(cell => LayoutInformation.GetLayoutSlot(cell).Y);
+            foreach (var row in rows)
+            {
+                var left = LayoutInformation.GetLayoutSlot(row.First()).Left;
+                var right = LayoutInformation.GetLayoutSlot(row.Last()).Right;
+                Check(Math.Abs(left + right - strip.ActualWidth) < 1.5 && row.First().BorderBrush == null &&
+                    row.Skip(1).All(item => item.BorderBrush != null), "Wrapped rows are centered with internal dividers only");
+            }
+            Check(Layout(options with { MaxWidthPercent = 100 }, 3440, 3440, 1440) == wide,
+                "A larger display limit does not stretch a short row");
+            var all = options with { Readings = Metric.Frames | Metric.Sensors };
+            Check(Layout(all, 3440, 3440, 1440).Width > 820, "Ultrawide displays can use wider rows");
+            foreach (int scale in new[] { 50, 100, 200 })
+            foreach (int limit in new[] { 10, 50, 100 })
+            foreach (double dpi in new[] { 1, 1.25, 1.75, 2 })
+            {
+                var test = all with { ScalePercent = scale, MaxWidthPercent = limit };
+                Layout(test, 1920, 1840, 1040, dpi);
+                Layout(test, 1024, 1024, 560, dpi);
+            }
+            Check(Layout(options with { MaxWidthPercent = 70 }, 1280, 1280, 720) == wide,
+                "The full size returns after moving back to a larger work area");
+            if (output == null) return;
+            // Top-edge crops of the actual WPF HUD using simulated 1280 x 720 display geometry.
+            foreach (var display in new[] { options with { MaxWidthPercent = 70, EdgeMarginPx = 16 },
+                                           options with { MaxWidthPercent = 30, EdgeMarginPx = 48 } })
+            {
+                var size = Layout(display, 1280, 1280, 720);
+                int width = (int)Math.Ceiling(size.Width), height = (int)Math.Ceiling(size.Height);
+                var (x, y) = OverlayHud.Coordinates(display.Position, 0, 0, 1280, 720, width, height, display.EdgeMarginPx);
+                var bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+                bitmap.Render(surface);
+                var crop = new Canvas();
+                var image = new Image { Source = bitmap };
+                Canvas.SetLeft(image, x);
+                Canvas.SetTop(image, y);
+                crop.Children.Add(image);
+                DrawElement(crop, new SolidColorBrush(Color.FromRgb(51, 65, 81)),
+                    $"overlay-width-{display.MaxWidthPercent}", 180, 1280);
+            }
+        }
+        finally { hud.Close(); Theme.Apply("Dark"); }
     }
 
     // Drive the real sign-in path with a virtual Windows desktop and clock.

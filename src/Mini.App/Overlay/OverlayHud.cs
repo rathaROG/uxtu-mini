@@ -14,7 +14,9 @@ namespace UxtuMini.Overlay;
 /// <summary>Independent of the main window so minimizing Mini cannot minimize the game display.</summary>
 internal sealed class OverlayHud : Window
 {
-    private readonly WrapPanel _strip = new();
+    private const int SideInsetPx = 16;
+    private readonly Viewbox _fit = new() { StretchDirection = StretchDirection.DownOnly };
+    private readonly ReadingStrip _strip;
     private readonly Border _border;
     private readonly WrapPanel _names = new() { HorizontalAlignment = HorizontalAlignment.Center };
     private readonly TextBlock _cpuName, _gpuName;
@@ -54,6 +56,7 @@ internal sealed class OverlayHud : Window
         Typography.SetNumeralAlignment(this, FontNumeralAlignment.Tabular);
         _cpuName = AddName("CPU", new Run(string.IsNullOrWhiteSpace(cpuName) ? "—" : cpuName));
         _gpuName = AddName("GPU", _gpuModel);
+        _strip = new ReadingStrip(_line);
         _border = new Border
         {
             Background = SystemParameters.HighContrast ? SystemColors.WindowBrush : ColorBrush(10, 17, 25),
@@ -61,7 +64,8 @@ internal sealed class OverlayHud : Window
             CornerRadius = new CornerRadius(10), Padding = new Thickness(6),
             Child = new StackPanel { Children = { _strip, _names } }
         };
-        Content = _border;
+        _fit.Child = _border;
+        Content = _fit;
     }
 
     private TextBlock AddName(string label, Run model)
@@ -206,8 +210,7 @@ internal sealed class OverlayHud : Window
 
             _strip.Children.Add(new Border
             {
-                BorderBrush = _line,
-                BorderThickness = new Thickness(_strip.Children.Count == 0 ? 0 : 1, 0, 0, 0),
+                BorderThickness = new Thickness(1, 0, 0, 0),
                 MinWidth = metric is Metric.Fps or Metric.FrameTime ? 106 : 125,
                 Padding = new Thickness(14, 0, 14, 0),
                 Margin = new Thickness(0, 5, 0, 5),
@@ -221,27 +224,100 @@ internal sealed class OverlayHud : Window
         };
     }
 
+    // Measure each value at its natural width. Wrap whole readings, center
+    // short rows and draw a divider only between neighbours in the same row.
+    private sealed class ReadingStrip(Brush divider) : Panel
+    {
+        private double _limit = double.PositiveInfinity;
+        internal double LineWidth
+        {
+            set
+            {
+                if (_limit == value) return;
+                _limit = value;
+                InvalidateMeasure();
+            }
+        }
+
+        protected override Size MeasureOverride(Size available)
+        {
+            var unbounded = new Size(double.PositiveInfinity, double.PositiveInfinity);
+            foreach (UIElement item in Children) item.Measure(unbounded);
+            return Rows(Math.Min(_limit, available.Width), arrange: false);
+        }
+
+        protected override Size ArrangeOverride(Size size)
+        {
+            Rows(size.Width, arrange: true);
+            return size;
+        }
+
+        private Size Rows(double limit, bool arrange)
+        {
+            double widest = 0, y = 0;
+            for (int first = 0; first < Children.Count;)
+            {
+                double width = 0, height = 0;
+                int end = first;
+                while (end < Children.Count)
+                {
+                    var item = Children[end].DesiredSize;
+                    if (end > first && width + item.Width > limit + 0.001) break;
+                    width += item.Width;
+                    height = Math.Max(height, item.Height);
+                    end++;
+                }
+                if (arrange)
+                {
+                    double x = (limit - width) / 2;
+                    for (int index = first; index < end; index++)
+                    {
+                        var cell = (Border)Children[index];
+                        cell.BorderBrush = index == first ? null : divider;
+                        cell.Arrange(new Rect(x, y, cell.DesiredSize.Width, height));
+                        x += cell.DesiredSize.Width;
+                    }
+                }
+                widest = Math.Max(widest, width);
+                y += height;
+                first = end;
+            }
+            return new Size(widest, y);
+        }
+    }
+
+    // Win32 supplies physical pixels. WPF lays out the readings in logical
+    // units before the user's scale transform and the monitor's DPI transform.
+    internal void FitToDisplay(int displayWidthPx, int workWidthPx, int workHeightPx, DpiScale dpi)
+    {
+        if (_options == null) return;
+        int requested = (int)(displayWidthPx * (double)_options.MaxWidthPercent / 100);
+        int available = Math.Max(1, workWidthPx - 2 * SideInsetPx);
+        double width = Math.Clamp(requested, 1, available) / dpi.DpiScaleX;
+        // The Viewbox only shrinks a row if one reading cannot fit at the
+        // requested scale or if all the wrapped rows are taller than the screen.
+        double scale = _options.ScalePercent / 100d;
+        double inset = 2 * (_border.Padding.Left + _border.BorderThickness.Left);
+        double lineWidth = Math.Max(1, width / scale - inset);
+        _strip.LineWidth = lineWidth;
+        _names.MaxWidth = Math.Max(125, lineWidth);
+        _cpuName.MaxWidth = _gpuName.MaxWidth = _names.MaxWidth - 24;
+        _fit.MaxWidth = width;
+        _fit.MaxHeight = Math.Max(1, workHeightPx - 2 * SideInsetPx) / dpi.DpiScaleY;
+    }
+
     internal void Place(IntPtr foreground, long? now = null)
     {
         if (_handle == IntPtr.Zero || _options == null) return;
         var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
         if (!GetMonitorInfo(MonitorFromWindow(foreground, 1), ref info)) return;
         var area = info.Work;
-        var dpi = VisualTreeHelper.GetDpi(this);
-        double width = (area.Right - area.Left - 32) / dpi.DpiScaleX;
-        double height = (area.Bottom - area.Top - 32) / dpi.DpiScaleY;
-        double scale = _options.ScalePercent / 100d;
-        _strip.MaxWidth = Math.Clamp(width / scale - 14, 240, 820);
-        _names.MaxWidth = _strip.MaxWidth;
-        _cpuName.MaxWidth = _gpuName.MaxWidth = _strip.MaxWidth - 24;
-        if (_border.ActualHeight > 0 && _border.ActualWidth > 0)
-            scale = Math.Max(0.1, Math.Min(scale, Math.Min(width / _border.ActualWidth, height / _border.ActualHeight)));
-        if (_border.LayoutTransform is not ScaleTransform current || Math.Abs(current.ScaleX - scale) > .001)
-            _border.LayoutTransform = new ScaleTransform(scale, scale);
+        FitToDisplay(info.Monitor.Right - info.Monitor.Left, area.Right - area.Left, area.Bottom - area.Top,
+            VisualTreeHelper.GetDpi(this));
 
         if (!GetWindowRect(_handle, out var window)) return;
         var (x, y) = Coordinates(_options.Position, area.Left, area.Top, area.Right, area.Bottom,
-            window.Right - window.Left, window.Bottom - window.Top);
+            window.Right - window.Left, window.Bottom - window.Top, _options.EdgeMarginPx);
         GetWindowRect(foreground, out var game);
         bool move = x != window.Left || y != window.Top;
         if (!_order.NeedsPlacement(now ?? Environment.TickCount64, foreground,
@@ -262,16 +338,21 @@ internal sealed class OverlayHud : Window
 
     // Both rectangles come from Win32 in physical pixels, including negative
     // origins on secondary displays. Recalculate using the current HUD size.
-    internal static (int X, int Y) Coordinates(Corner position, int left, int top, int right, int bottom, int width, int height)
+    internal static (int X, int Y) Coordinates(Corner position, int left, int top, int right, int bottom,
+        int width, int height, int edgeMarginPx)
     {
+        int spareX = Math.Max(0, right - left - width);
+        int spareY = Math.Max(0, bottom - top - height);
+        int side = Math.Min(SideInsetPx, spareX);
+        int edge = Math.Clamp(edgeMarginPx, 0, spareY);
         int x = position switch
         {
-            Corner.TopCenter => left + (right - left - width) / 2,
-            Corner.TopRight or Corner.BottomRight => right - width - 16,
-            _ => left + 16
+            Corner.TopCenter => spareX / 2,
+            Corner.TopRight or Corner.BottomRight => spareX - side,
+            _ => side
         };
-        int y = position is Corner.BottomLeft or Corner.BottomRight ? bottom - height - 16 : top + 16;
-        return (Math.Max(left, x), Math.Max(top, y));
+        int y = position is Corner.BottomLeft or Corner.BottomRight ? spareY - edge : edge;
+        return (left + x, top + y);
     }
 
     private sealed class Graph

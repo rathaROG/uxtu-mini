@@ -170,12 +170,13 @@
         </Setter>
     </Style>
     <Style TargetType="ToggleButton" x:Key="Switch">
+        <Setter Property="MinHeight" Value="44"/>
         <Setter Property="Cursor" Value="Hand"/>
         <Setter Property="Foreground" Value="{DynamicResource ForegroundBrush}"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="ToggleButton">
-                    <DockPanel MinHeight="44" Background="Transparent">
+                    <DockPanel Background="Transparent">
                         <Grid DockPanel.Dock="Right" Width="48">
                             <Border x:Name="Rail" Width="44" Height="24" CornerRadius="12" Background="{DynamicResource TrackBrush}">
                                 <Ellipse x:Name="Knob" Height="16" Width="16" Fill="{DynamicResource PageBrush}" HorizontalAlignment="Left" Margin="4,0"/>

@@ -84,7 +84,11 @@ Under **Enable global shortcuts**, click a shortcut button and press a new combi
 
 - **Readings** starts with FPS, frame time, CPU temperature and GPU temperature. **CPU name** and **GPU name** are optional. **Use compact set** restores the four readings and hides the names.
 - **Dedicated only** excludes integrated graphics. Otherwise Mini follows the busiest GPU by reported load. All GPU readings refer to the same adapter. This choice affects monitoring only. A dash means no reading is available.
-- **Display** offers four corners and **Top center**. The overlay follows the foreground monitor. **Reset display and position** restores top left, 50% opacity, 100% scale and a 500 ms refresh interval. Windows high contrast keeps the display opaque.
+- **Display** offers four corners and **Top center**. The overlay follows the foreground monitor.
+- **Max width** limits the overlay to 10–100% of that display’s width. Short rows stay compact. Additional readings wrap onto centered rows. Mini leaves space at the sides and scales down the overlay if needed to fit the work area.
+- **Edge margin** sets a vertical gap of 5–500 physical pixels from the top or bottom of the Windows work area, depending on the selected position. If the gap would push the overlay off-screen, Mini reduces it temporarily.
+
+**Reset display and position** restores top left, 50% maximum width, a 16 px edge margin, 100% scale, 50% opacity and a 500 ms refresh interval. Windows high contrast keeps the display opaque.
 
 Frame statistics use Windows event tracing for the foreground process and can work without PawnIO. Sensor availability varies. If exclusive fullscreen hides the overlay, try borderless or windowed mode. Mini does not inject code into games. In-game compatibility and FPS accuracy remain unverified.
 

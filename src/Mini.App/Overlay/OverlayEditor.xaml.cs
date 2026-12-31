@@ -37,15 +37,14 @@ public partial class OverlayEditor : UserControl
             Corners.Children.Add(button);
         }
 
-        Group(FrameFields, "Frames", (Metric.Fps, "FPS"), (Metric.FrameTime, "Frame time"),
-            (Metric.OnePercent, "1% low FPS (5 s)"), (Metric.PointOnePercent, "0.1% low FPS (5 s)"),
-            (Metric.Api, "Graphics API"), (Metric.FrameGraph, "Frame time graph"));
+        Group(FrameFields, "Frames", (Metric.Fps, "FPS"), (Metric.OnePercent, "1% low FPS"), (Metric.PointOnePercent, "0.1% low FPS"),
+            (Metric.FrameTime, "Frame time"), (Metric.Api, "Graphics API"), (Metric.FrameGraph, "Frame graph"));
         Group(CpuFields, "CPU", (Metric.CpuName, "CPU name"), (Metric.CpuTemperature, "Temperature"), (Metric.CpuLoad, "Usage"),
             (Metric.CpuClock, "Average clock"), (Metric.CpuPower, "Power"), (Metric.CpuGraph, "Power graph"));
         Group(GpuFields, "GPU", (Metric.GpuName, "GPU name"), (Metric.GpuTemperature, "Temperature"), (Metric.GpuLoad, "Usage"),
             (Metric.GpuClock, "Clock"), (Metric.GpuPower, "Power"), (Metric.Vram, "VRAM"), (Metric.GpuGraph, "Power graph"));
         Group(SystemFields, "System", (Metric.Memory, "RAM"), (Metric.Charge, "Battery charge"),
-            (Metric.BatteryTime, "Estimated time left"), (Metric.BatteryPower, "Battery power"));
+            (Metric.BatteryTime, "Time left"), (Metric.BatteryPower, "Battery power"));
         // The window keeps one editor for the controller's lifetime, even
         // while another page is open or the main window is in the tray.
         _controller.Changed += Status;
@@ -55,12 +54,20 @@ public partial class OverlayEditor : UserControl
         Sync();
     }
 
-    private void Group(WrapPanel row, string name, params (Metric Metric, string Label)[] fields)
+    private void Group(Panel row, string name, params (Metric Metric, string Label)[] fields)
     {
         foreach (var (metric, label) in fields)
         {
-            var field = new CheckBox { Content = label, Width = 194, MinHeight = 40 };
-            AutomationProperties.SetName(field, metric is Metric.CpuName or Metric.GpuName ? label : $"{name} {label}");
+            var field = new CheckBox { Content = label };
+            string? detail = metric switch
+            {
+                Metric.OnePercent or Metric.PointOnePercent => $"{label} over the last 5 seconds",
+                Metric.FrameGraph => "Frame time graph",
+                Metric.BatteryTime => "Estimated battery time left",
+                _ => null
+            };
+            field.ToolTip = detail;
+            AutomationProperties.SetName(field, detail ?? (metric is Metric.CpuName or Metric.GpuName ? label : $"{name} {label}"));
             field.Click += (_, _) =>
             {
                 var selected = field.IsChecked == true ? Current.Readings | metric : Current.Readings & ~metric;
@@ -99,6 +106,8 @@ public partial class OverlayEditor : UserControl
         WindowRow.Visibility = ContentsRow.Visibility = Current.GlobalShortcuts ? Visibility.Visible : Visibility.Collapsed;
         UpdateShortcut(WindowKey);
         UpdateShortcut(ContentsKey);
+        WidthLimit.Value = Current.MaxWidthPercent;
+        EdgeMargin.Value = Current.EdgeMarginPx;
         Scale.Value = Current.ScalePercent;
         Alpha.Value = Current.OpacityPercent;
         Refresh.Value = Current.RefreshMs;
@@ -134,6 +143,8 @@ public partial class OverlayEditor : UserControl
         if (_syncing) return;
         _controller.SetOptions(Current with
         {
+            MaxWidthPercent = (int)Math.Round(WidthLimit.Value),
+            EdgeMarginPx = (int)Math.Round(EdgeMargin.Value),
             ScalePercent = (int)Math.Round(Scale.Value),
             OpacityPercent = (int)Math.Round(Alpha.Value),
             RefreshMs = (int)Math.Round(Refresh.Value)
@@ -149,6 +160,7 @@ public partial class OverlayEditor : UserControl
         _controller.SetOptions(Current with
         {
             Position = defaults.Position, ScalePercent = defaults.ScalePercent,
+            MaxWidthPercent = defaults.MaxWidthPercent, EdgeMarginPx = defaults.EdgeMarginPx,
             OpacityPercent = defaults.OpacityPercent, RefreshMs = defaults.RefreshMs
         });
     }

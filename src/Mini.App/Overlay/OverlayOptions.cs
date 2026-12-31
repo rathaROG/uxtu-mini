@@ -36,6 +36,8 @@ public sealed record OverlayOptions
     public string VisibilityShortcut { get; init; } = "Ctrl+Shift+F9";
     public string ContentsShortcut { get; init; } = "Ctrl+Shift+F10";
     public int RefreshMs { get; init; } = 500;
+    public int MaxWidthPercent { get; init; } = 50;
+    public int EdgeMarginPx { get; init; } = 16;
     public int ScalePercent { get; init; } = 100;
     public int OpacityPercent { get; init; } = 50;
     public Corner Position { get; init; }
@@ -52,6 +54,8 @@ public sealed record OverlayOptions
             VisibilityShortcut = valid ? VisibilityShortcut : "Ctrl+Shift+F9",
             ContentsShortcut = valid ? ContentsShortcut : "Ctrl+Shift+F10",
             RefreshMs = Math.Clamp(RefreshMs, 100, 5000),
+            MaxWidthPercent = Math.Clamp(MaxWidthPercent, 10, 100),
+            EdgeMarginPx = Math.Clamp(EdgeMarginPx, 5, 500),
             ScalePercent = Math.Clamp(ScalePercent, 50, 200),
             OpacityPercent = Math.Clamp(OpacityPercent, 25, 100),
             Position = Enum.IsDefined(Position) ? Position : Corner.TopLeft,
