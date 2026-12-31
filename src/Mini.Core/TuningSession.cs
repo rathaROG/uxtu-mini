@@ -8,7 +8,7 @@ public interface IWriteJournal
     void Complete(bool uncertain, IReadOnlyList<OperationResult> results);
 }
 
-/// <summary>Manual requests only. Call synchronously on one worker while holding the machine-wide lock.</summary>
+/// <summary>Runs manual and approved sign-in requests synchronously under the caller’s machine-wide lock.</summary>
 public sealed class TuningSession(ICpuAdapter device, CpuIdentity cpu, IWriteJournal journal, Func<string?> conflict)
 {
     private bool blocked;

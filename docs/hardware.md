@@ -2,7 +2,7 @@
 
 Mini checks CPU voltage and maximum temperature independently. A laptop may offer temperature control while voltage is unavailable. The overlay can still display available sensors when both tuning controls are unavailable.
 
-**Settings → Device details** shows the CPU family and model. Match these against the tables below. Mini also checks driver access and firmware responses. The ranges describe what the software can request. The manufacturer may impose tighter limits, and no setting is guaranteed stable.
+**Settings → Device details** shows the CPU family and model in hexadecimal. For example, `Family 6h · Model BDh` corresponds to `06_BD` in the [offline catalog](hardware-results.md). On AMD, match the full Ryzen product name as well. The ranges below describe what Mini can request. The manufacturer may impose tighter limits, and no setting is guaranteed stable.
 
 | Platform | Temperature target | Voltage control | How Mini checks a request |
 | --- | --- | --- | --- |
@@ -10,6 +10,13 @@ Mini checks CPU voltage and maximum temperature independently. A laptop may offe
 | AMD Ryzen | 454 product names | All-core Curve Optimizer on 166 candidate products | Checks firmware acknowledgements without reading the targets back |
 
 The counts come from software rules exercised in [offline tests](hardware-results.md). They do not measure physical device compatibility.
+
+## How Mini decides which controls to show
+
+1. [CpuDetection](../src/Mini.Core/CpuDetection.cs) decodes the vendor, family, model, stepping and brand from CPUID. [SystemInfo](../src/Mini.App/Platform/SystemInfo.cs) selects the adapter. A development copy outside the protected Program Files directory runs in monitoring mode.
+2. The [controls refresh](../src/Mini.App/MainWindow.xaml.cs) checks [PawnIO availability](../src/Mini.App/Platform/PawnStatus.cs), recovery history and competing tuners. An open driver handle alone cannot establish that the processor accepts tuning. The [module loader](../src/Mini.Core/Intel/PawnModule.cs) checks the length and SHA-256 digest of the bundled IntelMSR or RyzenSMU module before passing it to PawnIO.
+3. Each adapter returns a [range and availability reason](../src/Mini.Core/Contracts.cs) for Core, Cache and temperature. Intel probes accessible fields independently. AMD checks the product rules and module access without sending a test command.
+4. On Apply, [TuningSession](../src/Mini.Core/TuningSession.cs) validates the entire request again and records it in the [write journal](../src/Mini.App/Platform/SessionJournal.cs) before tuning. The adapter processes temperature first, then Core and Cache on Intel or the all-core curve on AMD. A failed step stops the batch. Earlier changes can remain active. See [result interpretation](hardware-results.md#interpret-results) for how Mini handles incomplete replies.
 
 ## Intel
 
@@ -39,7 +46,11 @@ Mini preserves the time window and unrelated bits, checks for changes before dis
 
 ### Voltage and sensors
 
-[Mini’s Intel adapter](../src/Mini.Core/Intel/IntelAdapter.cs) supports flat offsets from −250 to 0 mV. Each domain must be accessible. Mini compares the exact encoded bits, even when two offsets round to the same displayed number. Temperature-only models never use the voltage mailbox at `0x150`.
+[Mini’s Intel adapter](../src/Mini.Core/Intel/IntelAdapter.cs) supports flat offsets from −250 to 0 mV. It does not expose per-ratio voltage curves. **Link cache** appears when both domains are accessible. If only one responds, the editor names that domain. A temperature-only request validates and applies only temperature, even on models with both controls. A general controls refresh also checks supported voltage domains.
+
+The [register code](../src/Mini.Core/Intel/IntelRegisters.cs) sends queries through MSR `0x150` using command `0x10`. Command `0x11` requests a change. Core uses domain 0 and Cache uses domain 2. Temperature-only models never use this mailbox. Mini compares the exact signed 11-bit offset in bits 31–21 of the reply. Two offsets can round to the same whole mV while differing by one hardware step.
+
+In **Device details**, **Latest Intel check** shows two 64-bit mailbox values from the latest probe. The first is the mailbox state before the query and may belong to another operation. The second is the reply. **Last request** can show three 32-bit values for a voltage operation, labeled **before**, **requested** and **read back**. A zero offset in a reply cannot establish what the BIOS configured or why a request failed.
 
 When [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/blob/v0.9.6/LibreHardwareMonitorLib/Hardware/Cpu/IntelCpu.cs#L204-L223) has no temperature for a temperature-only model, Mini checks CPUID leaf 6 EAX bit 6. If available, it reads [package thermal status](https://cdrdv2-public.intel.com/929363/335592-093-sdm-vol-4.pdf#page=34) via [PawnIO IntelMSR](https://github.com/namazso/PawnIO.Modules/blob/40a95f0c812b09f78e05b2d5aa4614cbcef67b0a/IntelMSR.p#L71-L102). The sensor subtracts the distance reported by `0x1B1` from the factory reference. A locked target can still have a temperature reading. Empty or implausible replies yield a dash.
 
@@ -55,6 +66,13 @@ Mini matches the complete product name, including suffixes such as HX, PRO and G
 | 1A_44 | Fire Range or Granite Ridge | 9955HX, 9955HX3D, 9850X3D, 9950X3D2 |
 | 19_74, 19_75, 19_78, 19_7C | Phoenix and Hawk Point variants | 7840U, 8845HS, Ryzen 200, desktop 8000G |
 | 19_61 | Dragon Range or Raphael | 7945HX3D, 8945HX, 7800X3D |
+| 19_50 | Cezanne and Barcelo | 5800H, 7730U |
+| 19_44 | Rembrandt | 6800H, 7735HS |
+| 19_21 | Vermeer | 5600X, 5800X3D |
+| 17_71 | Matisse | 3600, 3950X |
+| 17_60, 17_68 | Renoir and Lucienne | 4800H, 5700U |
+| 17_11, 17_18, 17_20 | Raven Ridge, Picasso and Dali | 2500U, 3500U, 3250U |
+| 17_01, 17_08 | Summit Ridge and Pinnacle Ridge | 1700, 2600 |
 
 Public CPUID examples include [AI 9 465](https://browser.geekbench.com/v6/cpu/19403997), [AI 7 450](https://browser.geekbench.com/v6/compute/6868149), [AI 5 430](https://browser.geekbench.com/v6/compute/6955006), [Gorgon Halo](https://browser.geekbench.com/v7/gpu/487148) and [desktop Phoenix](https://browser.geekbench.com/v6/cpu/8875914). Some secondary family assignments are inferred from a shared die and command path. A CPUID match alone cannot establish that a specific product shipped or that it supports tuning.
 
@@ -64,4 +82,8 @@ Mini uses whole-degree ceilings from **Max. Operating Temperature (Tjmax)** in [
 
 [Curve Optimizer eligibility](../src/Mini.Core/Amd/AmdLimits.cs) depends on the platform command and product exclusions. AMD lists different support for [AI 7 450](https://www.amd.com/en/products/processors/laptop/ryzen/ai-400-series/amd-ryzen-ai-7-450.html), [AI 7 450G](https://www.amd.com/en/products/processors/desktops/ryzen/ai-400-series/amd-ryzen-ai-7-450g.html) and [AI 9 HX 475](https://www.amd.com/en/products/processors/laptop/ryzen/ai-400-series/amd-ryzen-ai-9-hx-475.html). Mini offers recognized PRO products temperature control only. Eligible products use −50 to 0 all-core steps. These units do not convert directly to millivolts.
 
-Some platforms require both Tctl and cHTC commands for one thermal target. Mini attempts an alternate command only when firmware reports an unknown command. **Accepted · unverified** means firmware acknowledged a command. Mini cannot confirm that AMD enforced the target or that the system is stable.
+For example, the Ryzen 9 9955HX matches Fire Range at `1A_44`. Mini offers 60–100 °C and −50 to 0 all-core steps. The Ryzen 9 9950X shares the CPUID but follows the Granite Ridge desktop route with a 95 °C ceiling. Neither exposes a separate Cache offset.
+
+The [AMD adapter](../src/Mini.Core/Amd/AmdAdapter.cs) distinguishes a required secondary command from an alternate command. Fire Range requires both Tctl and cHTC for one temperature target. If only Tctl succeeds, Mini flags a partial target and skips any pending curve change. An alternate route is tried only when the first command returns **Unknown command** (`0xFE`) and that route defines an alternate. A lost reply never triggers this fallback.
+
+The **Accepted** badge means firmware acknowledged the request. The field note can show **Last sent … · unverified**. Mini cannot confirm that AMD enforced the target or that the system is stable.

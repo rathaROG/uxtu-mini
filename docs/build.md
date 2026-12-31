@@ -1,0 +1,92 @@
+# Build, test and package UXTU Mini
+
+Run the commands below from the Mini repository root in 64-bit PowerShell 5.1 or later on Windows x64. The normal development loop needs no elevation, installed Mini, PawnIO or second repository. Use the test executables for previews. Launching the application itself enters the real startup path.
+
+## Start with the local suites
+
+Use the x64 .NET 10 SDK and Windows Desktop Runtime. [global.json](../global.json) requests a stable SDK from 10.0.100 through the latest installed 10.0 feature band. The WPF projects target `net10.0-windows10.0.22621.0` and set `SupportedOSPlatformVersion` to Windows build 17763. The maintenance tests use Windows' .NET Framework compiler at `%SystemRoot%\Microsoft.NET\Framework64\v4.0.30319\csc.exe`.
+
+```powershell
+dotnet --version
+dotnet --list-runtimes
+.\Build.ps1 -SkipUpstream -ArtifactsDirectory artifacts\checks
+```
+
+[Build.ps1](../Build.ps1) restores [UxtuMini.slnx](../UxtuMini.slnx) in locked mode, builds Release and runs the following checks. Restore can contact NuGet. `-SkipUpstream` skips only the optional source comparison. No package is produced by this command.
+
+| Check | What to inspect |
+| --- | --- |
+| [Mini.Tests](../tests/Mini.Tests/Program.cs) | Simulated Intel registers, AMD firmware, CPU identification and write sessions. The generated `cpu-support-<version>.csv` lists software candidates. See [interpreting hardware results](hardware-results.md). |
+| [Mini.UiTests](../tests/Mini.UiTests/Program.cs) | WPF layout, simulated platform state, saved values, sign-in, reset, upgrade, shortcuts and HUD behavior. Inspect PNG renders in the output directory, including `overlay-readings.png` and `overlay-readings-compact.png`. |
+| [Maintenance fixtures](../tests/packaging/MaintenanceTests.cs) | [Build-Maintenance.ps1](../packaging/Build-Maintenance.ps1) compiles the helper sources with a test entry point in `packaging\obj\maintenance-tests`. Tests use temporary directories, substitute tasks and child processes they create. |
+
+The tests are console executables. Running `dotnet test` alone misses these checks. A successful run demonstrates simulated behavior. It cannot verify live CPU changes, game compatibility, actual sign-in or a Windows Installer transaction.
+
+### If the SDK is missing
+
+Run `dotnet --list-sdks` as well as `dotnet --list-runtimes`. A machine can have a .NET 10 Desktop Runtime and still select only a .NET 9 SDK. This workspace has also used a separate SDK under `%TEMP%\UXTU-Mini-Dotnet10`. That directory is temporary and optional. For an existing trusted SDK installation, set the path for the current PowerShell session only. Replace the first line if your SDK is elsewhere.
+
+```powershell
+$sdk = Join-Path $env:TEMP 'UXTU-Mini-Dotnet10'
+if (!(Test-Path -LiteralPath (Join-Path $sdk 'dotnet.exe'))) { throw 'Set $sdk to your .NET 10 SDK directory.' }
+$env:DOTNET_ROOT = $sdk
+$env:Path = "$sdk;$env:Path"
+dotnet --version
+dotnet --list-runtimes
+```
+
+Check that the selected SDK is 10.0.x and that this host sees both `Microsoft.NETCore.App` and `Microsoft.WindowsDesktop.App` 10.0.x. This keeps the Mini SDK selection local to the session.
+
+### Focused offline reruns
+
+With dependencies cached, use the local checkout as the only package source during restore. Substitute an existing local NuGet feed for `.` if needed. Run each line separately and stop on failure. After a successful restore, repeat just the build and relevant checks while iterating.
+
+```powershell
+dotnet restore UxtuMini.slnx --locked-mode --source . -p:NuGetAudit=false
+dotnet build UxtuMini.slnx -c Release --no-restore
+dotnet run --project tests/Mini.Tests -c Release --no-build
+dotnet run --project tests/Mini.UiTests -c Release --no-build -- "$PWD\artifacts\preview"
+.\packaging\Build-Maintenance.ps1 -Test -Destination packaging\obj\maintenance-tests
+```
+
+To regenerate the catalog separately, append `-- --support-catalog "$PWD\artifacts\preview\cpu-support.csv"` to the `Mini.Tests` line after creating its output directory. With no argument, `Mini.UiTests` runs without saving PNGs. For a lock mismatch, inspect the project files and corresponding `packages.lock.json` before changing dependencies.
+
+### Optional upstream comparison
+
+The default build includes this step between the WPF and maintenance suites. It requires Git and a local checkout containing commit `555d9dec2918dc26033724b68980782fe1f76005`. The default sibling path is shown here. To run just the comparison, use the second command instead of the first.
+
+```powershell
+.\Build.ps1 -Upstream ..\Universal-x86-Tuning-Utility
+.\tests\upstream\Test-UpstreamReference.ps1 -Upstream ..\Universal-x86-Tuning-Utility
+```
+
+[The harness](../tests/upstream/Test-UpstreamReference.ps1) reads selected Git blobs at the pinned revision, builds a temporary console project with simulated transports and removes the temporary project afterward. It builds Mini.Core in Release. The temporary directory resolves its SDK separately, so check the SDK selected there if the harness rejects it. `-ReferenceOnly` on the harness runs the upstream baseline alone. Mini-specific support beyond that baseline needs its own local tests.
+
+## Build packages when requested
+
+Choose one command. Both run the local suites first. Use a fresh output directory for each package set because existing same-name files are replaced, old files can remain and checksum generation scans matching filenames. The default output is `artifacts/`. Relative overrides resolve from the calling PowerShell location. Intermediate `bin` and `obj` directories stay under their projects.
+
+```powershell
+.\Build.ps1 -SkipUpstream -InstallerOnly -ArtifactsDirectory artifacts\installer
+.\Build.ps1 -SkipUpstream -Package -ArtifactsDirectory artifacts\packages
+```
+
+| Flag | Generated packages |
+| --- | --- |
+| `-InstallerOnly` | `UXTU-Mini-<version>-win-x64.msi`, self-contained |
+| `-Package` | The MSI plus `UXTU-Mini-<version>-win-x64.zip` (requires x64 .NET 10 Desktop Runtime) and `UXTU-Mini-<version>-win-x64-self-contained.zip` |
+
+Packaging may restore additional runtime packs and [WiX SDK 5.0.2](../packaging/Mini.Setup.wixproj). Each package set gets `SHA256SUMS-<version>.txt`. Compare the output of `Get-FileHash -Algorithm SHA256` on a package against the corresponding entry. These builds are unsigned. The checksums detect changes relative to a trusted copy.
+
+1. The script publishes into temporary staging under the output directory. It builds `MiniMaintenance.exe`, creates `app-files.json` and runs [Install.ps1](../Install.ps1) with `-VerifyOnly`. This validates the staged app and helper without installing. When producing ZIPs it also reopens each archive and checks entries, hashes and runtime inclusion.
+2. WiX builds the MSI from the self-contained payload and exports its embedded cabinet. [Test-MiniMsi.ps1](../tests/packaging/Test-MiniMsi.ps1) reads the MSI database, checks version, upgrade rules, dialogs, custom actions, Start shortcut and x64 file layout, then compares extracted files and the helper against staging. The build cleans up its staging folders. It never runs the MSI.
+3. Both formats carry the README, license, third-party notices and `licenses/`. The `docs/` directory stays in source. MSI embeds its helper and installs no PowerShell scripts. For a developer ZIP, keep its extracted scripts and helper together. Running `.\Install.ps1 -VerifyOnly` there checks the extracted payload. Installation and removal are separate elevated operations.
+
+## Maintain upgrade and cleanup behavior
+
+- [Mini.Setup.wxs](../packaging/Mini.Setup.wxs) installs per machine under `%ProgramFiles%\UXTU Mini`. It allows same-version replacement, blocks downgrades and recognizes the separate private MSI family through 0.4.0. Keep both upgrade identities and their tests intact. The UI defaults to **Upgrade** when it detects an existing installation or data. **Clean install** requires confirmation. Unattended cleanup uses `MINICLEAN=1`.
+- [MiniProcess](../packaging/Maintenance/MiniProcess.cs) checks the executable path and signals Mini to exit, including a tray instance. Forced termination is limited to that verified process handle and waits for the CPU writer mutex. A timeout acquiring it fails maintenance.
+- [ZipUpgrade](../packaging/Maintenance/ZipUpgrade.cs) handles migration from a recognized `.uxtu-mini-install.json` inventory. It parks the previous directory as `UXTU Mini.previous-zip` for rollback. Finalization preserves modified or unrelated files under `UXTU Mini.saved-<guid>`. Use the MSI for MSI upgrades. ZIP setup has separate `-Upgrade` and `-CleanInstall` flags and a matching [Uninstall.ps1](../Uninstall.ps1).
+- Ordinary upgrades preserve data. Standalone uninstall and explicit clean install remove matching [sign-in tasks](../packaging/Maintenance/MiniTasks.cs) and [known Mini files](../packaging/Maintenance/MiniData.cs) across local profiles on fixed drives. The helper avoids reparse points, preserves unrelated files and retains an anonymous restart guard when needed. It leaves PawnIO and BIOS settings alone. For helper failures, check **Event Viewer → Windows Logs → Application → UXTU Mini Setup**, event **1001**, under **Details → EventData**. Check installed state before retrying since cleanup may fail after replacement.
+
+For an approved version change, synchronize [Directory.Build.props](../Directory.Build.props), the four-part [app manifest](../src/Mini.App/app.manifest), [README](../README.md), [third-party notices](../THIRD-PARTY-NOTICES.md) and versioned examples. Keep historical [sign-in approval ranges](../src/Mini.App/Platform/SignInPlan.cs) distinct from the current release. Recheck the resolved dependency and runtime versions against the notices before packaging.

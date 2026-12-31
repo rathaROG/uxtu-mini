@@ -1,0 +1,85 @@
+# CPU settings, sign-in and recovery
+
+Use the [README](../README.md) for user steps and the [hardware guide](hardware.md) for CPU support. This guide follows the state a maintainer needs to trace a request.
+
+**Four values can differ.** A draft is an unsent edit. A saved input is a remembered target. A readback is a hardware observation. A sign-in approval grants permission for specific targets. Keep these separate when changing the editor, startup or storage code.
+
+## Where state lives
+
+| Location | Role |
+| --- | --- |
+| `%LocalAppData%\UXTU Mini\preferences.json` | Per-user tray, close, theme, color and overlay preferences. Missing, invalid or oversized files fall back to defaults. |
+| Task Scheduler `\UXTU Mini - <SID>` | **Start at Windows sign-in** reflects the actual task. [StartupTask](../src/Mini.App/Platform/StartupTask.cs) checks the source, user, trigger, principal, executable, working directory and `--startup` argument. It leaves mismatched tasks alone. |
+| `%ProgramData%\UXTU Mini\last-dispatch.json` | One machine-wide [SessionJournal](../src/Mini.App/Platform/SessionJournal.cs) entry. Saved inputs and consent require the matching Windows SID and full [CPU identity](../src/Mini.Core/Contracts.cs). A dispatch from another account can replace the record. A same-boot unresolved write blocks all accounts. |
+| `HKLM\SOFTWARE\UXTU Mini Session\Token` | [BootMarker](../src/Mini.App/Platform/BootMarker.cs) stores a GUID in a volatile, protected key. It identifies the kernel session across sign-outs and app restarts. |
+| `%ProgramData%\UXTU Mini\<SID>\results.json` | [OperationReport](../src/Mini.App/Platform/OperationReport.cs) keeps the latest 64 reports. **Device details** displays the current instance’s latest request from memory. Wake and Reset clear that view. |
+| `%ProgramData%\UXTU Mini\<SID>\frames.owner` | [FrameMonitor](../src/Mini.App/Overlay/FrameMonitor.cs) tracks ownership of the overlay’s event tracing session. |
+
+[Storage](../src/Mini.App/Platform/Storage.cs) checks the protected directories and writes JSON through a flushed temporary file followed by replacement. A corrupt report history can be moved aside automatically. A malformed journal blocks tuning. Preferences and reports never authorize writes.
+
+[PlatformDiagnostics](../src/Mini.App/Platform/PlatformDiagnostics.cs) reads the BIOS version string, Windows build and PawnIO package version. Approval checks that BIOS version string. It cannot detect every setting changed in firmware. [PawnStatus](../src/Mini.App/Platform/PawnStatus.cs) separately tests whether Mini can open the driver. **Device details** shows the latest probe and request with current system metadata. An explicit **Check again** refreshes capabilities and can discard edits after confirmation.
+
+## From edit to hardware
+
+1. [MainWindow.RefreshAsync](../src/Mini.App/MainWindow.xaml.cs) checks PawnIO, journal state, competing tuners and adapter capabilities. [SystemInfo.Create](../src/Mini.App/Platform/SystemInfo.cs) selects a monitoring-only adapter outside the protected Program Files location.
+2. [Draft.Build](../src/Mini.App/Draft.cs) includes only edited fields. A null field means omit it. Zero is an explicit setting. Intel **Link cache** mirrors an edited voltage into both domains. Switching the link alone sends nothing. AMD uses the Core field for all-core Curve Optimizer steps.
+3. With no pending edits, `Draft.SavedRequest` can offer a saved temperature and eligible negative offsets. It excludes zero offsets and suppresses voltage during review. Intel compares live values including exact offset encoding. AMD lacks target readback, so the app relies on matching journal and in-process sends since wake. Reopening or resuming can offer the saved values again. Both manual paths require confirmation.
+4. `SubmitAsync` uses `RunExclusive` to acquire the in-process sensor gate, then the machine mutex `Global\UxtuMini.CpuWriter.v1`. Journal-only operations use `WithJournal` and the same mutex. [TuningSession.Execute](../src/Mini.Core/TuningSession.cs) rechecks conflicts, probes requested controls, validates the request and checks cancellation before dispatch. Both manual and sign-in requests pass through this method.
+5. The journal saves `Pending` with approval removed before the adapter runs. The adapter processes temperature first, then voltage, with Intel Core before Cache. A failed step can leave earlier changes active. [FieldResult](../src/Mini.App/FieldResult.cs) summarizes the most severe outcome per row. Reports retain the individual steps.
+
+### How completion changes the journal
+
+| Result | Effect |
+| --- | --- |
+| No command sent | Failed validation creates no dispatch record. After `Begin`, a confirmed `NotSent` with only optional `Skipped` steps restores the prior entry if present, including any consumed logon. |
+| Known outcome | `Complete` merges successful fields into `SavedInputs` and same-boot `LastSent`. Intel requires `Verified` and AMD requires `Accepted`. Partial AMD temperature acceptance clears the saved temperature and flags an uncertain effective limit. |
+| Uncertain write or failed journal completion | `Unknown` or a surviving `Pending` blocks further tuning for the boot. Restart Windows. Never retry a possibly sent command automatically. |
+
+Successful replay keeps approval. A successful manual request can retain it only when every requested field matches an approved value, no voltage is zero and the plan remains valid. A new dispatch clears paused choices. Saving a diagnostic report cannot change the hardware outcome.
+
+## Reapply controls
+
+[MainWindow.SignIn](../src/Mini.App/MainWindow.SignIn.cs) manages the controls. [SignInPlan](../src/Mini.App/Platform/SignInPlan.cs) validates the selection against the protected record.
+
+| Action | Consequence |
+| --- | --- |
+| Enable Windows startup | Registers or enables the task. This alone grants no permission to tune. |
+| Turn on the reapply master | Enables startup if needed. Revalidates a matching paused selection or waits for a new selection. An empty master is temporary. |
+| Change a checkbox | Saves the selection immediately without a confirmation dialog or changing startup. Removing the last choice removes approval. Adding a target checks the task, driver, conflicts, current capabilities, BIOS version and session evidence. |
+| Turn off the master | Pauses an active selection, retaining its targets and leaving startup unchanged. |
+| Disable Windows startup | Clears active or eligible paused choices before requesting task removal. |
+
+`SessionJournal.CanReapply` normally requires a fully successful previous request. A partial failure can leave a saved temperature available for manual **Apply** while the sign-in checkbox stays disabled. Sign-in can include an explicitly selected saved zero even though **Apply saved** omits zero offsets.
+
+When Intel offset history is missing, Mini can offer exactly reproducible negative readbacks. Importing these requires explicit selection, a fresh matching probe and clean shutdown evidence. It stores the offsets without recording a dispatch. Reset prevents reimport of the old offsets.
+
+## One sign-in attempt
+
+1. [App.OnStartup](../src/Mini.App/App.xaml.cs) recognizes only the exact `--startup` argument list. A second manual launch opens the existing window for that user and desktop session. A duplicate startup launch exits quietly. [Tray](../src/Mini.App/Platform/Tray.cs) startup creates a window handle without showing the main window. If tray registration is still unavailable after 15 seconds, Mini waits for pending sign-in work and opens the window so it remains accessible.
+2. `RunSignInAsync` calls `SignInPlan.Reserve` under the writer mutex. A valid plan records the logon before waiting for the desktop or checking Task Scheduler. Skipping or exiting after reservation consumes that logon, even across a process restart.
+3. For an approved request, Mini waits for the active, unlocked input desktop without holding the mutex. Time on the Welcome screen does not count. It then checks the task, BIOS version and conflicts. A transient conflict or scheduler timeout skips the attempt. A confirmed missing task or mismatched BIOS version disarms the plan.
+4. [SignInCountdown](../src/Mini.App/SignInCountdown.xaml.cs) requires ten visible seconds after rendering. The user can click **Skip** or hold Shift for one second. Shift held at the deadline also cancels. Mini skips the attempt if the prompt is covered, sampling stalls for over 500 ms, the input desktop changes, the user edits a CPU value, Windows suspends or Mini exits. Hiding the main window in the tray keeps the countdown alive.
+5. `ApplyAtSignIn` rechecks the approval, session, boot marker, task and BIOS version, and requires a ready driver. Before dispatch, Mini checks for cancellation, power state changes, installer activity and desktop readiness. Resume refreshes controls and can warn if the values changed. It never schedules a replay.
+
+### Boot history and upgrades
+
+[SignInEvidence](../src/Mini.App/Platform/SignInEvidence.cs) uses up to 64 matching Windows System events and the token’s authentication ID. These event-based boot and logon IDs are separate from the registry marker. A new boot requires a clean transition from the immediately preceding approved boot. Missing evidence, a missed boot or a changed marker on the same boot can disarm approval.
+
+`SessionJournal.CheckShutdown` tracks negative Core and Cache origins independently. An interrupted or unverifiable offset can require manual retesting. The affected field starts blank. Temperature-only writes leave that warning intact. A successful manual offset clears the corresponding review. Older records lacking origin fields can retain an already approved temperature during migration if the plan otherwise qualifies.
+
+Journal schema 2 and approval `ReleaseSeries` are independent. Legacy unresolved schema 0 records become restart guards. Approval series 0 covers private builds 0.2.0 through 0.4.0. Series 1 accepts canonical three-part versions from 0.1.0 through the running version. Review both ranges when changing compatibility.
+
+## Reset and recovery
+
+[ResetAsync](../src/Mini.App/MainWindow.xaml.cs) cancels any countdown and asks for confirmation. Under the writer mutex it checks that the journal still matches the captured reset token. A pending or unknown record requires a verified different boot. A changed record or failed save stops the restart.
+
+Reset clears saved targets, dispatch history, review flags and active or paused choices for the matching account and CPU. It discards edits, keeps any current Intel readback and calls [ResetServices](../src/Mini.App/Platform/ResetServices.cs) to request a Windows restart. It never sends a CPU command or calls the adapter’s restore path. If Windows declines, the cleared state persists. Firmware settings, startup task, preferences and stored reports remain intact.
+
+## Offline regression tests
+
+Use [the build guide](build.md) to run the simulated tests. [Program.cs](../tests/Mini.UiTests/Program.cs) exercises the window and tray. For narrower cases, start with the relevant fixtures.
+
+- [Saved inputs](../tests/Mini.UiTests/SavedInputsCases.cs) and [Intel readback](../tests/Mini.UiTests/ReadbackCases.cs)
+- [Sign-in plans](../tests/Mini.UiTests/SignInPlanCases.cs), [boot evidence](../tests/Mini.UiTests/SignInEvidenceCases.cs) and [countdown](../tests/Mini.UiTests/CountdownCases.cs)
+- [Approval upgrades](../tests/Mini.UiTests/ApprovalUpgradeCases.cs) and [legacy origins](../tests/Mini.UiTests/LegacyUpgradeCases.cs)
+- [Reset journal](../tests/Mini.UiTests/ResetJournalCases.cs) and [restart behavior](../tests/Mini.UiTests/ResetRestartCases.cs)

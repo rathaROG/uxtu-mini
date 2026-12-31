@@ -1,0 +1,44 @@
+# Working on UXTU Mini
+
+UXTU Mini is a standalone Windows x64 WPF project for personal use. It has two independent CPU controls, voltage and maximum temperature, plus an optional game overlay. Keep the interface compact. Power profiles, fan controls, GPU tuning, per-ratio voltage curves and a general command-line tuner are outside the current scope.
+
+## Start a session
+
+1. Confirm `git rev-parse --show-toplevel` points to `uxtu-mini`. If the shell opens in `Universal-x86-Tuning-Utility`, the Mini checkout may be next door at `..\uxtu-mini`. The full project is an optional read-only reference. It is not a build dependency for standalone checks.
+2. Run `git status --short --branch` and `git log -3 --oneline`. Keep existing edits. The working tree and [version property](Directory.Build.props) describe the source. An MSI in `artifacts\` can predate recent changes even if the version matches.
+3. Read the [user guide](README.md) and follow the relevant links below. The repository is self-contained. No proposal, historical review file or earlier conversation is needed.
+4. Work locally. Keep version changes, package builds and commits for explicit requests. Do not push. Use simulated tests for verification. Leave the host’s hardware, firmware, drivers, startup tasks and Windows configuration untouched.
+
+## Find the relevant code
+
+| Task | Start here | Read next |
+| --- | --- | --- |
+| App startup, tray or settings | [App.xaml.cs](src/Mini.App/App.xaml.cs) handles the single instance, activation, installer exit signal and theme resources. [MainWindow.xaml.cs](src/Mini.App/MainWindow.xaml.cs) owns the window lifecycle and coordinates the app. | [Tray](src/Mini.App/Platform/Tray.cs), [preferences](src/Mini.App/Platform/Storage.cs), [state guide](docs/state.md) |
+| UI or styles | [MainWindow.xaml](src/Mini.App/MainWindow.xaml) contains Home, Settings and the overlay host. [FieldView](src/Mini.App/FieldView.xaml) is the common slider and numeric input. | [Styles.xaml](src/Mini.App/Styles.xaml), [Draft](src/Mini.App/Draft.cs), [FieldResult](src/Mini.App/FieldResult.cs) |
+| CPU support | [Contracts](src/Mini.Core/Contracts.cs) defines capabilities, requests and outcomes. [SystemInfo](src/Mini.App/Platform/SystemInfo.cs) selects the adapter. | [Intel and AMD rules](docs/hardware.md), [catalog and offline comparisons](docs/hardware-results.md) |
+| Apply, saved inputs, sign-in or Reset | [TuningSession](src/Mini.Core/TuningSession.cs) validates requests and brackets writes with the journal. [MainWindow.SignIn](src/Mini.App/MainWindow.SignIn.cs) owns reapply controls and countdown coordination. | [State, failure handling and regression tests](docs/state.md) |
+| Monitoring and game overlay | [OverlayController](src/Mini.App/Overlay/OverlayController.cs) coordinates the editor, hotkeys, sensors, frame monitoring and display. | [Overlay internals and tests](docs/overlay.md) |
+| Build, setup or upgrade | [Build.ps1](Build.ps1) runs the suites and optionally produces packages. [Mini.Setup.wxs](packaging/Mini.Setup.wxs) defines the MSI. | [Build and maintenance guide](docs/build.md), [dependency notices](THIRD-PARTY-NOTICES.md) |
+
+## Verify a change
+
+From the Mini root in 64-bit PowerShell, check `dotnet --version`. If this shell only finds the .NET 9 SDK, see [selecting the .NET 10 SDK](docs/build.md#if-the-sdk-is-missing). With a stable x64 .NET 10 SDK and the Windows Desktop Runtime, run the standalone checks.
+
+```powershell
+.\Build.ps1 -SkipUpstream -ArtifactsDirectory artifacts\checks
+```
+
+Restore can access package feeds. For a cached, disconnected build use the [offline commands](docs/build.md#focused-offline-reruns). For CPU changes, run the [pinned comparison](docs/build.md#optional-upstream-comparison) when the reference checkout is available. The suites are executable projects. `dotnet test` alone misses them.
+
+- **UI work** uses the real WPF layout with simulated devices. Open the generated PNGs in the chosen output directory. Check normal and compact widths (576 and 460 logical pixels), disabled states and the relevant theme. Useful examples include `compact-intel.png`, `amd-result.png`, `lunar-lake.png`, `pawnio-inactive.png`, `signin-paused-intel.png` and `overlay-readings-compact.png`.
+- **Hardware work** uses fake transports and the generated `cpu-support-<version>.csv`. A catalog entry is a software candidate. Offline checks cannot establish firmware acceptance, undervolt stability or real game behavior. Running `Mini.App`, even from a development folder, can invoke elevated Windows and sensor code. Use `Mini.UiTests` for previews.
+- **Before handing off**, check `git diff --check` and `git status --short`. Include relevant untracked documentation or tests in the review. State what ran and what remains unverified. Keep generated files under ignored output folders.
+
+## Behavior to preserve
+
+- An omitted request field means leave that control alone. Zero is explicit. Temperature can work without voltage. Preserve Intel’s exact readback checks and AMD’s distinction between firmware acceptance and verification.
+- Manual Apply needs confirmation. No selector is required for a changed slider. The reapply checkboxes authorize specific values at sign-in only. A saved value, preference, report or startup task alone grants no permission to tune. An uncertain write must block further changes until a verified new boot.
+- Keep sign-in startup, sign-in approval, starting in the tray and showing the overlay at launch independent. Enabling the reapply master can enable Windows startup. Pausing reapply leaves startup enabled. Count down only on the visible, unlocked desktop.
+- Keep UI controls shared and aligned. Use dynamic theme brushes. The three-column reading groups and display sliders must fit the compact width. Preserve field names, enum values and serialized defaults when evolving preferences.
+- Ordinary upgrades preserve state. Clean install and standalone uninstall have distinct cleanup behavior. Neither removes PawnIO. Reset only clears Mini’s CPU state and requests a restart.
+- Update the packaged README for user-visible changes and the corresponding source guide for implementation changes. See the [version and packaging checklist](docs/build.md#maintain-upgrade-and-cleanup-behavior) when preparing a release.

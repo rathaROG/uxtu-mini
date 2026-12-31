@@ -351,7 +351,7 @@ public partial class MainWindow : Window
             if (!readHistory && !closed)
             {
                 // A busy reader can block probing but should not make a
-                // still-approved plan disappear from Settings or the tray.
+                // still-approved plan disappear from Home or the tray.
                 try { await WithJournal(ReadHistory); }
                 catch (Exception) { /* The journal itself is unavailable. Leave controls disabled. */ }
             }
@@ -470,8 +470,8 @@ public partial class MainWindow : Window
     private TuneRequest? SavedAction =>
         draft?.SavedRequest(intel && eligible.Targets.Temperature == null);
 
-    // Settings must never direct the user to a temperature-only action when
-    // confirmation would also include voltage.
+    // Never suggest a temperature-only action in the reapply hint when
+    // the confirmation would also include voltage.
     private int? SavedLimitAction => SavedAction is { Core: null, Cache: null } action ? action.Temperature : null;
 
     private void UpdateActions()

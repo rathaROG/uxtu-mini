@@ -4,12 +4,14 @@ UXTU Mini is a Windows x64 app for setting a CPU voltage offset and a maximum CP
 
 **Save your work before tuning.** An unstable offset can cause a crash or data loss. Mini checks requests and firmware responses, but it cannot tell you whether an offset is stable. This build has been tested offline with simulated hardware.
 
+[Installation](#install-and-start) · [CPU controls](#set-a-temperature-or-voltage) · [Reset](#saved-values-and-reset) · [Sign-in](#reapply-at-sign-in) · [Game overlay](#game-overlay) · [Troubleshooting](#settings-and-troubleshooting) · [Uninstall](#uninstall) · [Source](#build-from-source)
+
 ## Install and start
 
 1. Use an administrator account on Windows 11 x64 or Windows 10 x64 build 17763 or later. Windows 10 support is experimental. Run `winver` to check your build.
 2. Run `UXTU-Mini-0.1.0-win-x64.msi`. The unsigned installer includes the .NET runtime and installs Mini in `%ProgramFiles%\UXTU Mini`. Only run a copy you trust.
 3. Open **UXTU Mini** from Start and approve the elevation prompt. CPU tuning and sign-in startup require the installed copy.
-4. CPU tuning needs [PawnIO](https://pawnio.eu/). If the driver is missing, Mini offers **Open PawnIO homepage**. Install it separately, then choose **Check again**. The notice disappears when the driver is ready.
+4. CPU tuning needs [PawnIO](https://pawnio.eu/). Mini shows **Open PawnIO homepage** and **Check again** on the main page if PawnIO is missing or installed but inactive. Install the driver separately if needed, then choose **Check again**. The notice disappears when Mini can open the driver. If access is denied or unavailable, Mini offers a recheck without the link.
 5. Exit other tuning tools before using CPU controls. Mini checks for conflicts with tools such as full UXTU, AMD Ryzen Master and the Intel XTU service. After resolving a conflict, choose **Settings → Check again**.
 
 ### Updating an existing installation
@@ -25,33 +27,39 @@ Setup recognizes earlier private MSI builds and ZIP installations with a valid i
 
 ## Set a temperature or voltage
 
-1. Move a slider or type a value. **Apply** becomes available when a valid value changes. **Discard** cancels pending edits.
-2. Choose **Apply** and check the values in the confirmation. Mini sends only changed values, starting with temperature. A failed operation can leave earlier changes active.
+1. Move a slider or enter a whole number. In the input box, Up and Down adjust the value by one. **Apply** becomes available when a valid value changes. **Discard** cancels pending edits.
+2. Choose **Apply** and check the values in the confirmation. Mini sends only your edits. With **Link cache** on, one voltage edit requests both Intel Core and Cache. Temperature runs first, followed by voltage. A failure can leave earlier changes active.
 3. Read the badge and message next to each control. Hover over the badge for details. Closing Mini leaves applied changes in effect.
 
 The maximum temperature is a throttling target. A live sensor reading can differ from it. The available range depends on the processor and firmware. A manufacturer may configure a lower limit than the maximum offered in Mini.
 
 | CPU | Temperature | Voltage |
 | --- | --- | --- |
-| Intel | A supported, writable thermal offset is required. Mini displays the target in °C and enforces a 40 °C floor. | On supported models, **Link cache** applies one offset in mV to both Core and Cache. Turn it off to edit or inspect them separately. |
+| Intel | A supported, writable thermal offset is required. Enter the target in °C. The range starts at 40 °C or higher, depending on the processor. | Flat offsets range from −250 to 0 mV. With both domains available, turn off **Link cache** to edit Core and Cache separately. |
 | AMD Ryzen | The exact product and CPU family must match. Targets start at 60 °C and stop at the model-specific ceiling. | Eligible products use all-core Curve Optimizer steps from −50 to 0. Steps have no fixed conversion to mV. |
 
 Some Intel models, including Core Ultra 200U, 200V and Series 3 Panther Lake, offer temperature control only. An unavailable voltage row does not prevent you from using a supported temperature control. Mini checks each model independently. Firmware can also reject a request on a recognized CPU.
 
 ### Understand the result
 
-- **Verified** means the Intel register matched the request. A negative offset that reads back as 0 mV failed verification. The result alone cannot identify a BIOS lock or Windows policy.
-- **Accepted · unverified** means AMD firmware acknowledged the request. Mini cannot read the applied target back. Some processors require two temperature commands. Check the message to see whether both succeeded.
-- **Failed** or **Skipped** identifies a request that failed or a step left out of the sequence. With **Link cache** on, the voltage row summarizes both domains. Turn it off to inspect each result.
-- **State unknown** means a write may have reached the device. Restart Windows before another request. Use **Restart** because Fast Startup can preserve a Windows session across shutdown.
+| Badge | Meaning |
+| --- | --- |
+| **Verified** | The Intel register matched the request. This checks the offset or temperature target. It cannot confirm stability or measure the voltage delivered under load. |
+| **Accepted** | AMD firmware acknowledged the command. The note says **Last sent … · unverified** because Mini cannot read the target back. Some processors need two temperature commands. Check the message if only one succeeded. |
+| **Not sent** | Mini stopped before sending the request or command. Check the reason before trying again. |
+| **Failed** | A command failed or verification disagreed. For example, a requested negative offset that still reads back as 0 mV failed verification. The result alone cannot identify a BIOS lock or Windows policy. |
+| **Skipped** | Mini left a later step out of the sequence, usually after an earlier problem. |
+| **Unknown** | The command may have reached the device. Restart Windows before another request. Use **Restart** because Fast Startup can preserve a Windows session across shutdown. |
+
+With **Link cache** on, the voltage row summarizes both domains. Turn it off to inspect each result. A new edit hides the badge for the previous value.
 
 ### Saved values and Reset
 
-Mini remembers successful inputs for the same CPU and Windows account. The editor shows the saved value separately from the Intel **Read back** value. A saved number does not establish what is active after a restart.
+Mini keeps one protected CPU record for the machine. Only the matching CPU and Windows account can reuse its saved inputs. A request from another account can replace that record. Compare the number in the editor with the Intel **Read back** line. If Mini warns that the exact offset differs, the rounded mV value can look identical. AMD can show a saved or last-sent target only.
 
 When there are no pending edits, **Apply saved** offers eligible saved values that may need restoring. If only temperature needs restoring, the button shows the target, such as **Apply 80 °C**. AMD targets can be offered again after opening Mini or waking the computer. Check the confirmation before sending them. To request a zero voltage offset, enter `0` manually and choose **Apply**.
 
-**Reset → Reboot and reset** clears saved CPU values, pending edits and active or paused reapply choices for this CPU and account. It then asks Windows to restart. Mini sends no CPU command during Reset. Firmware initializes the CPU using its configured settings. Mini cannot infer the motherboard’s factory defaults.
+**Reset** becomes available when Mini has a matching CPU record to clear. **Reboot and reset** clears saved CPU values, pending edits and active or paused reapply choices for this CPU and account. It then asks Windows to restart. Mini sends no CPU command during Reset. Firmware initializes the CPU using its configured settings. Mini cannot infer the motherboard’s factory defaults.
 
 Reset leaves the BIOS, Windows startup preference, overlay settings and reports intact. If Mini cannot clear the record, it skips the restart. If Windows declines to restart, reapply stays off and you can restart manually. After an interrupted write, Mini must verify a new Windows boot before Reset can clear the warning.
 
@@ -63,44 +71,70 @@ Automatic tuning starts off. Enable it only for values you have tested for stabi
 2. Turn on **Reapply at sign-in** below the sliders. Mini also enables **Start at Windows sign-in**.
 3. Select **CPU voltage**, **Max CPU temperature**, or both. Each checkbox saves its own choice immediately. With neither selected, Mini starts without sending any CPU settings. The empty switch returns to off next launch.
 
-Turning the master switch off pauses reapply and remembers your choices. Mini still starts with Windows. To stop automatic startup, turn off **Settings → Start at Windows sign-in**. This clears reapply approval.
+Turning the master switch off pauses reapply and remembers your choices. Turning it back on resumes matching choices. The two checkboxes never change Windows startup. To stop Mini starting with Windows, turn off **Settings → Start at Windows sign-in**. This clears active or paused reapply choices.
 
-At sign-in, Mini waits for your desktop to unlock. The **10-second countdown** begins when the prompt and **Skip** button are visible. Choose **Skip** or hold **Shift** for one second to cancel this sign-in. Closing the main window to the tray keeps the countdown running. Exiting, editing a CPU value, suspending or locking the desktop during the countdown cancels the attempt. Mini does not retry in the same logon.
+If a checkbox is unavailable, apply or discard pending edits and read the hint below the choices. On Intel, Mini can also offer an existing negative offset that it can read and reproduce exactly when saved offsets are missing. Check which domains and numbers are listed before selecting voltage. On AMD, selecting a setting authorizes Mini to send the acknowledged target again even though readback is unavailable.
 
-The tray status shows the outcome. A temporary conflict can skip one sign-in. A BIOS change, missed startup, unverifiable shutdown, partial write or failed request can turn reapply off. Applying a different value, adding an unapproved setting or requesting a zero offset clears approval. Repeating an approved setting successfully keeps the selection.
+At sign-in, Mini waits for your desktop to unlock. The **10-second countdown** begins when the prompt and **Skip** button are visible. Choose **Skip** or hold **Shift** for one second to cancel this sign-in. Closing the main window to the tray keeps the countdown running. Exiting, editing a CPU value, changing reapply or startup, choosing **Check again**, suspending or locking the desktop during the countdown cancels the attempt. Mini does not retry in the same logon or automatically reapply on wake.
 
-If Mini cannot verify the session in which an undervolt was applied, it leaves the affected fields blank and excludes voltage from **Apply saved**. A previously approved temperature may still reapply after a clean upgrade. Check stability before entering voltage again. A temperature-only request cannot clear a voltage warning. Use **Reset** if you want to discard the saved settings.
+The tray status shows the outcome. A temporary conflict can skip one sign-in. A BIOS version change, missed startup, unverifiable shutdown, partial write or failed request can turn reapply off. Applying a different value, adding an unapproved setting or requesting a zero offset clears approval. Repeating an approved nonzero setting successfully keeps the selection.
+
+If Mini cannot verify the session in which an undervolt was applied, it leaves the affected fields blank and excludes voltage from **Apply saved**. A previously approved temperature may still reapply after a compatible upgrade. Check stability before entering voltage again. A temperature-only request cannot clear a voltage warning. Use **Reset** if you want to discard the saved settings.
 
 ## Game overlay
 
-Open the graph icon beside Settings. **Enable overlay** turns on the feature, including its tray command and configured shortcuts. **Show overlay** controls current visibility. **Show when Mini starts** sets visibility on the next launch.
+Open the graph icon beside Settings. **Enable overlay** starts off. Turning it on shows the overlay immediately. Turning it off hides the overlay and disables its settings, tray command and shortcuts while keeping your choices.
 
-| Action | Default shortcut |
+- **Show overlay** changes visibility now. The tray’s **Toggle overlay** command also works while Mini is minimized.
+- **Show when Mini starts** is off by default. Turn it on to show the overlay on future launches. It does not start Mini with Windows.
+- **Enable global shortcuts** defaults to on when the feature is enabled. Turn shortcuts off to keep your bindings and use the on-screen controls. When the overlay is hidden, **Preview** under Display lets you try it without enabling shortcuts.
+
+| Default shortcut | Action |
 | --- | --- |
-| Show or hide overlay | **Ctrl+Shift+F9** |
-| Toggle contents | **Ctrl+Shift+F10** |
+| **Ctrl+Shift+F9** | Show or hide the overlay. |
+| **Ctrl+Shift+F10** | Temporarily hide or restore the readings while the overlay is on. This shortcut is inactive when you turn the overlay off with **Ctrl+Shift+F9**. |
 
-Under **Enable global shortcuts**, click a shortcut button and press a new combination. Escape cancels. To assign F1–F12 alone or with Shift, press the combination twice to confirm that Mini may capture it in other apps. Disabling shortcuts keeps your bindings.
+To rebind a shortcut, click its button under **Enable global shortcuts** and press a different combination. Use F1–F24 or a letter or digit with Ctrl or Alt. Shift is optional. For F1–F12 alone or with Shift, press the combination twice to confirm global capture. Escape cancels. If Windows reports a conflict, choose a different combination.
 
-- **Readings** starts with FPS, frame time, CPU temperature and GPU temperature. **CPU name** and **GPU name** are optional. **Use compact set** restores the four readings and hides the names.
-- **Dedicated only** excludes integrated graphics. Otherwise Mini follows the busiest GPU by reported load. All GPU readings refer to the same adapter. This choice affects monitoring only. A dash means no reading is available.
-- **Display** offers four corners and **Top center**. The overlay follows the foreground monitor.
-- **Max width** limits the overlay to 10–100% of that display’s width. Short rows stay compact. Additional readings wrap onto centered rows. Mini leaves space at the sides and scales down the overlay if needed to fit the work area.
-- **Edge margin** sets a vertical gap of 5–500 physical pixels from the top or bottom of the Windows work area, depending on the selected position. If the gap would push the overlay off-screen, Mini reduces it temporarily.
+### Display
 
-**Reset display and position** restores top left, 50% maximum width, a 16 px edge margin, 100% scale, 50% opacity and a 500 ms refresh interval. Windows high contrast keeps the display opaque.
+The overlay follows the foreground window’s monitor. **Reset display and position** restores the defaults below and keeps your readings, GPU choice and shortcuts.
 
-Frame statistics use Windows event tracing for the foreground process and can work without PawnIO. Sensor availability varies. If exclusive fullscreen hides the overlay, try borderless or windowed mode. Mini does not inject code into games. In-game compatibility and FPS accuracy remain unverified.
+| Control | Default | Effect |
+| --- | --- | --- |
+| Position | Top left | Choose any corner or **Top center**. |
+| Max width | 50% | 10–100% of the display width. Short rows stay compact. Extra readings wrap onto centered rows. Mini allows for side margins and shrinks the overlay if necessary to fit the work area. |
+| Edge margin | 16 px | 5–500 physical pixels from the top or bottom of the work area. Mini reduces the gap temporarily if the overlay would go off-screen. |
+| Scale | 100% | 50–200% of the normal content size. |
+| Opacity | 50% | 25–100%. Windows high contrast keeps the display opaque. |
+| Refresh | 500 ms | 100–5,000 ms between display updates. Hardware sensors normally refresh about once a second. |
+
+### Readings
+
+Select at least one reading. **Use compact set** restores the four defaults in bold and hides the optional device names.
+
+| Group | Available readings |
+| --- | --- |
+| Frames | **FPS**, 1% low FPS, 0.1% low FPS, **Frame time**, Graphics API, Frame graph |
+| CPU | CPU name, **Temperature**, Usage, Average clock, Power, Power graph |
+| GPU | GPU name, **Temperature**, Usage, Clock, Power, VRAM, Power graph |
+| System | RAM, Battery charge, Time left, Battery power |
+
+**Dedicated only** is off by default. Mini follows the busiest GPU by reported load. Turn it on to restrict selection to adapters Mini can identify as dedicated. All GPU readings refer to the same adapter. This affects monitoring only. A dash means no reading is available.
+
+Frame statistics use Windows event tracing for the foreground process and can work without PawnIO. The low FPS readings cover up to five seconds. If the trace stops, hide and show the overlay to retry. If exclusive fullscreen hides the overlay, try borderless or windowed mode. Mini does not inject code into games. In-game compatibility and FPS accuracy remain unverified.
 
 ## Settings and troubleshooting
 
-**Appearance** follows Windows or uses a fixed light or dark theme. **Color vibe** offers Mint Aura, Ice Cool and Frost Nova. The selected palette also applies to the overlay.
+Press **Esc** to return to the main page from Settings or Game overlay. When recording a shortcut, the first **Esc** cancels recording.
 
-**Start in the system tray at sign-in** keeps the main window hidden. Open Mini from the tray or Start. Closing the window defaults to **Minimize to tray**. To quit, use the power button beside **Settings**, the tray menu, or choose **Exit** under **When I close the window**.
+**Appearance** defaults to **System**, with **Light** and **Dark** overrides. **Color vibe** offers Mint Aura (default), Ice Cool and Frost Nova. The overlay uses the selected accent for FPS and graphs.
 
-**Settings → Device details** shows the CPU, BIOS, driver, Windows security status, available Intel mailbox readings and the latest request. It also explains recent startup-history read failures. Select the text and press **Ctrl+C** to copy. **Check again** refreshes controls without applying settings.
+**Start in the system tray at sign-in** keeps the main window hidden on a startup launch. Open Mini from the tray or Start. Closing the window defaults to **Minimize to tray**. To quit, use the power button beside **Settings**, the tray menu, or choose **Exit** under **When I close the window**.
 
-Mini stores preferences in `%LocalAppData%\UXTU Mini` and protected recovery records in `%ProgramData%\UXTU Mini`. It keeps up to 64 local reports per account. Reports never authorize CPU changes.
+**Settings → Device details** shows the CPU, BIOS, PawnIO package, Windows security status, available Intel mailbox samples and recent startup-history read errors. It includes the latest request from the current session when available. Select the text and press **Ctrl+C** to copy it. **Check again** refreshes controls without applying settings and asks before discarding pending edits.
+
+Mini stores preferences in `%LocalAppData%\UXTU Mini\preferences.json` and the protected CPU record in `%ProgramData%\UXTU Mini\last-dispatch.json`. Each account’s protected subfolder can hold up to 64 reports in `results.json`. Device details does not reload these reports after a restart. Reports never authorize CPU changes.
 
 If setup fails, open **Event Viewer → Windows Logs → Application** and look for **UXTU Mini Setup** (event **1001**) at the time of failure. **Details → EventData** contains the reason when the helper could log it. Close any program holding Mini files. Check Windows Settings → Apps before retrying because final cleanup can fail after file replacement.
 
@@ -108,25 +142,23 @@ If setup finds an unrecognized installation folder, check for an installed MSI f
 
 ## Uninstall
 
-Remove **UXTU Mini** from **Windows Settings → Apps**. Uninstall closes Mini and removes its files, startup tasks, saved values, preferences and reports across local profiles. PawnIO and BIOS settings remain intact. If a CPU write was interrupted, Mini retains an anonymous restart guard until Windows restarts. Uninstall sends no tuning command and does not reboot Windows. Restart manually to let firmware initialize the CPU.
+For an MSI installation, remove **UXTU Mini** from **Windows Settings → Apps**. For a developer ZIP installation, use its matching `Uninstall.ps1`. Removal closes Mini and clears its files, startup tasks, saved values, preferences and reports across local profiles on fixed drives. PawnIO and BIOS settings remain intact.
+
+If a CPU write was interrupted, Mini can retain an anonymous restart guard until Windows restarts. Uninstall sends no tuning command and does not reboot Windows. Restart manually to let firmware initialize the CPU.
 
 ## Build from source
 
-Use Windows x64, 64-bit PowerShell and a stable .NET 10 SDK. The first restore needs NuGet access or a populated package cache. From the repository root, build a standalone MSI and run the local offline tests with this command.
+In a source checkout, start with `AGENTS.md` for the project map. Use Windows x64, 64-bit PowerShell and a stable .NET 10 SDK. Restore needs NuGet access or a populated package cache. From the Mini repository root, build and run the standalone checks without creating an installer.
 
 ```powershell
-.\Build.ps1 -SkipUpstream -InstallerOnly -ArtifactsDirectory artifacts\v0.1.0
+.\Build.ps1 -SkipUpstream
 ```
 
-Omit `-InstallerOnly` to run the build and tests without packaging. Use `-Package` instead to produce both developer ZIPs and the MSI. The self-contained MSI bundles the runtime. The framework-dependent ZIP needs the x64 .NET 10 Desktop Runtime.
+This runs simulated CPU and WPF tests and offline maintenance checks. It writes the hardware catalog and UI previews under `artifacts\`. For the optional comparison with full UXTU, omit `-SkipUpstream` and provide a local Git checkout containing `555d9dec2918dc26033724b68980782fe1f76005`. The default sibling directory is `..\Universal-x86-Tuning-Utility`.
 
-For a separate comparison against the original UXTU source, use Git and a local checkout containing commit `555d9dec2918dc26033724b68980782fe1f76005`. The default build includes this comparison.
+For an MSI build, add `-InstallerOnly`. Use `-Package` instead for the MSI and both developer ZIPs. These modes inspect the generated installer without installing it. The MSI and self-contained ZIP include the runtime. The framework-dependent ZIP needs the x64 .NET 10 Desktop Runtime.
 
-```powershell
-.\Build.ps1 -Upstream ..\Universal-x86-Tuning-Utility
-```
-
-The source tree includes the hardware reference in `docs/hardware.md` and the test guide in `docs/hardware-results.md`. The tests simulate CPU operations and inspect installer files. They do not install Mini, operate drivers or change system settings.
+The source checkout includes `docs/build.md` for commands and packaging, `docs/hardware.md` and `docs/hardware-results.md` for CPU coverage, `docs/state.md` for saved inputs and sign-in, and `docs/overlay.md` for monitoring and layout. The installer and ZIPs include this user guide and the license files.
 
 ## License and credits
 
