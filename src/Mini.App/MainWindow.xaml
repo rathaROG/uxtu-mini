@@ -29,7 +29,7 @@
           </Button>
           <Button x:Name="Gear" Click="SettingsClick" Style="{StaticResource TitleButton}" FontSize="18" Margin="0,0,11,0"
                   ToolTip="Settings" AutomationProperties.Name="Settings" Content="&#xE713;"/>
-          <Button Click="Minimize" Style="{StaticResource TitleButton}" ToolTip="Minimize" AutomationProperties.Name="Minimize" Content="&#xE921;"/>
+          <Button x:Name="MinButton" Click="Minimize" Style="{StaticResource TitleButton}" ToolTip="Minimize" AutomationProperties.Name="Minimize" Content="&#xE921;"/>
           <Button x:Name="MaxButton" Click="Maximize" Style="{StaticResource TitleButton}" ToolTip="Maximize or restore" AutomationProperties.Name="Maximize or restore" Content="&#xE922;"/>
           <Button Click="Dismiss" Style="{StaticResource TitleButton}" ToolTip="Close" AutomationProperties.Name="Close" Content="&#xE8BB;"/>
         </StackPanel>

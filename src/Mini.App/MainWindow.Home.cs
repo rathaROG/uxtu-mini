@@ -56,7 +56,7 @@ public partial class MainWindow
     private Size? resizeStart;
     private (int Left, int Top)? lastPosition;
     private (RectPx Work, DpiScale Dpi)? fittedDisplay;
-    private bool fitting;
+    private bool fitting, awaitingRestore;
     internal Func<IntPtr, RectPx?>? ScreenWorkArea { get; init; }
 
     private void InitializeWindowPlacement()
@@ -114,12 +114,22 @@ public partial class MainWindow
         Save();
     }
 
+    // Windows can report the restored location before WPF has replaced the
+    // maximized or minimized dimensions. Wait for both before fitting again.
+    private void FinishRestore()
+    {
+        if (!awaitingRestore || WindowState != WindowState.Normal) return;
+        awaitingRestore = false;
+        FitWindowToScreen();
+    }
+
     // Pages scroll within the user's window. Only display constraints can
     // change its size when showing, restoring or moving between monitors.
     private void FitWindowToScreen(bool moving = false)
     {
-        if (fitting || resizeStart.HasValue || Stopping || !IsVisible || WindowState != WindowState.Normal ||
-            ScreenWorkArea?.Invoke(new WindowInteropHelper(this).Handle) is not RectPx work) return;
+        if (fitting || awaitingRestore || resizeStart.HasValue || Stopping || !IsVisible ||
+            WindowState != WindowState.Normal || ScreenWorkArea?.Invoke(new WindowInteropHelper(this).Handle) is not RectPx work)
+            return;
         var dpi = VisualTreeHelper.GetDpi(this);
         // A work-area limit is temporary. On a new display, start with the
         // user's logical size instead of carrying over a previous reduction.

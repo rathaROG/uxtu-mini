@@ -1,6 +1,7 @@
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
@@ -46,6 +47,7 @@ internal static class WindowSizeCases
         {
             await Position(file);
             await ScreenFit();
+            await RestoreButtons();
             await ChangeDisplay();
             File.WriteAllText(file, """{"Theme":"Dark","StartInTray":true}""");
             var prefs = Preferences.ReadFrom(file);
@@ -286,6 +288,44 @@ internal static class WindowSizeCases
         Check(failures.Count == 0, "Relaunch should fit partially visible windows to the work area: " + string.Join(", ", failures));
     }
 
+    private static async Task RestoreButtons()
+    {
+        static void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        static string Describe(RectPx r) => $"({r.Left},{r.Top}) {r.Right - r.Left} × {r.Bottom - r.Top}";
+
+        Check(MonitorBounds.TryGet(0, out var primary), "Locate the display for the title-bar buttons");
+        var failures = new List<string>();
+        foreach (bool minimize in new[] { false, true })
+        {
+            int writes = 0;
+            var prefs = new Preferences { WindowLeft = primary.Work.Left + 41, WindowTop = primary.Work.Top + 35,
+                WindowWidth = 576, WindowHeight = 632 };
+            var window = OnScreen(prefs, () => writes++);
+            string action = minimize ? "Minimize and reopen" : "Maximize and restore";
+            try
+            {
+                window.Start();
+                await Until(() => window.TrayAvailable);
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                var handle = new WindowInteropHelper(window).Handle;
+                Check(GetWindowRect(handle, out var before), "Read the normal rectangle before " + action);
+                Click(minimize ? window.MinButton : window.MaxButton);
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                Check(minimize ? window.WindowState == WindowState.Minimized && !window.IsVisible :
+                    window.WindowState == WindowState.Maximized && window.IsVisible, action + " enters the requested state");
+                if (minimize) window.Open();
+                else Click(window.MaxButton);
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                Check(window.IsVisible && window.WindowState == WindowState.Normal, action + " returns to normal");
+                Check(GetWindowRect(handle, out var after), "Read the restored rectangle after " + action);
+                if (!after.Equals(before)) failures.Add($"{action} changed {Describe(before)} to {Describe(after)}");
+            }
+            finally { window.Exit(); }
+            if (writes != 0) failures.Add($"{action} triggered {writes} unexpected preference writes");
+        }
+        Check(failures.Count == 0, "Restoring should preserve the normal window bounds. " + string.Join(", ", failures));
+    }
+
     private static async Task ChangeDisplay()
     {
         RectPx workArea = new() { Right = 5000, Bottom = 5000 };
@@ -324,6 +364,14 @@ internal static class WindowSizeCases
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
             Check(Math.Abs(moving.Width - 560) <= 1 && Math.Abs(moving.Height - 840) <= 1,
                 "Moving back combines the new width with the preferred height");
+
+            moving.MaxButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            workArea.Bottom = (int)Math.Ceiling(600 * dpi.DpiScaleY);
+            moving.MaxButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            Check(Math.Abs(moving.Width - 560) <= 1 && Math.Abs(moving.Height - 600) <= 1 && prefs.WindowHeight == 840,
+                "Restore fits a work area that shrank while maximized without losing the preferred height");
         }
         finally { moving.Exit(); }
     }

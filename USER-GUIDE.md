@@ -199,7 +199,7 @@ The overlay follows the active window’s monitor. When the window covers the en
 
 Press **Esc** to return to the main page from Settings or Game overlay. When recording a shortcut, the first **Esc** cancels recording.
 
-Mini first opens centered at 460 × 680 logical pixels. Drag the title bar to move it or drag an edge or corner to resize it down to 460 × 560. When you exit and reopen Mini, it restores the last size and position you chose, even if you exited while maximized.
+Mini first opens centered at 460 × 680 logical pixels. Drag the title bar to move it or drag an edge or corner to resize it down to 460 × 560. Restoring Mini after minimizing or maximizing brings back the previous size and position. Mini also remembers them when you exit and reopen it, even if you exited while maximized.
 
 If part of the window would open off-screen, Mini moves it fully into view. If the entire window would be off-screen, Mini opens centered. Moving to a smaller display can temporarily shrink the window. Moving back restores your chosen size.
 

@@ -95,9 +95,10 @@ public partial class MainWindow : Window
 
         StateChanged += (_, _) =>
         {
+            if (WindowState != WindowState.Normal) awaitingRestore = true;
+            else Dispatcher.InvokeAsync(FinishRestore, DispatcherPriority.Loaded);
             MaxButton.Content = WindowState == WindowState.Maximized ? "\uE923" : "\uE922";
             if (WindowState == WindowState.Minimized && TrayAvailable) Hide();
-            FitWindowToScreen();
             overlay.SetMainVisible(IsVisible && WindowState != WindowState.Minimized);
         };
         IsVisibleChanged += (_, _) => overlay.SetMainVisible(IsVisible && WindowState != WindowState.Minimized);
