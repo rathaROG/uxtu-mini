@@ -8,13 +8,31 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path -LiteralPath $Upstream).Path
-$commit = '555d9dec2918dc26033724b68980782fe1f76005'
+$commit = '8069506e77641911105294c5135a6538c5b80095' # UXTU 27.1.0
 
 function Read-UxtuReference([string] $path) {
     $spec = $commit + ':Universal x86 Tuning Utility/' + $path
     $lines = git --no-replace-objects -C $root cat-file blob $spec
     if ($LASTEXITCODE -ne 0) { throw "Cannot read $spec from $root" }
-    return $lines
+    return $lines -join [Environment]::NewLine
+}
+
+# Keep only pure reference code between named declarations. Never fall back to a
+# whole source file if a boundary moves when updating the pinned revision.
+function Get-UxtuSection([string] $source, [string] $from, [string] $until = '') {
+    $start = $source.IndexOf($from, [StringComparison]::Ordinal)
+    if ($start -lt 0) { throw "Missing reference declaration '$from'." }
+    if (!$until) { return $source.Substring($start) }
+    $end = $source.IndexOf($until, $start, [StringComparison]::Ordinal)
+    if ($end -le $start) { throw "Missing reference boundary '$until' after '$from'." }
+    return $source.Substring($start, $end - $start)
+}
+
+function Get-UxtuProperties([string] $source, [string] $name) {
+    $pattern = '(?ms)^public interface ' + $name + '\b[^{]*\{(.*?)^\}'
+    $properties = [regex]::Match($source, $pattern).Groups[1].Value
+    if (!$properties) { throw "Cannot extract the reference interface '$name'." }
+    return $properties
 }
 
 $parent = (Resolve-Path -LiteralPath ([IO.Path]::GetTempPath())).Path.TrimEnd('\','/')
@@ -47,7 +65,8 @@ try {
         $stub = ''
         # Only the address tables. The classes in AmdComparison collect the routes in memory.
         $smu = Read-UxtuReference 'Scripts/AMD Backend/RyzenSmu.cs'
-        @('using Universal_x86_Tuning_Utility.Scripts;') + $smu[26..604] + @('}') |
+        $addresses = Get-UxtuSection $smu 'namespace RyzenSmu' 'static class SMUCommands'
+        @('using Universal_x86_Tuning_Utility.Scripts;', $addresses, '}') |
             Set-Content -LiteralPath Addresses.cs -Encoding UTF8
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'AmdComparison.cs') -Destination $lab
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'IntelComparison.cs') -Destination $lab
@@ -68,40 +87,63 @@ try {
     foreach ($path in @(
         'Services/PresetCommandBuilder.cs',
         'Scripts/AMD Backend/RyzenManualTuning.cs',
+        'Scripts/AMD Backend/Smu8Commands.cs',
+        'Scripts/AMD Backend/Smu8Margin.cs',
         'Scripts/Intel Backend/IntelTuningCommands.cs',
         'Scripts/Intel Backend/IntelRegisterTuning.cs'
     )) {
         Read-UxtuReference $path | Set-Content -LiteralPath ([IO.Path]::GetFileName($path)) -Encoding UTF8
     }
 
-    # Extract the enum definitions and pure AMD branch from the pinned revision.
-    # Skip Windows detection, registry access and hardware initialization.
+    # Replace live CPU detection with fixture inputs. Keep upstream's actual
+    # signature decoder, family mappings and desktop/APU classification.
     $amd = Read-UxtuReference 'Scripts/Family.cs'
-    $family = $amd[12..67] -join [Environment]::NewLine
-    $map = $amd[120..189] -join [Environment]::NewLine
-    $margin = ((Read-UxtuReference 'Scripts/RyzenAdj_To_UXTU.cs')[298..304] -join [Environment]::NewLine).Replace('private static','public static')
+    $family = Get-UxtuSection $amd 'namespace Universal_x86_Tuning_Utility.Scripts' 'public static void setCpuFamily('
+    $decoder = Get-UxtuSection $amd 'internal static (int Family, int Model, int Stepping) DecodeSignature('
+    @"
+$family
+        public static void Identify(int family, int model, string name)
+        {
+            CPUFamily = family;
+            CPUModel = model;
+            CPUName = name;
+            FAM = IdentifyAmd(family, model, name);
+            TYPE = AmdProcessorType(FAM);
+        }
+        $decoder
+"@ | Set-Content -LiteralPath Family.cs -Encoding UTF8
+
+    $translator = Read-UxtuReference 'Scripts/RyzenAdj_To_UXTU.cs'
+    $margin = Get-UxtuSection $translator 'private static uint ConvertHsmpPsmMargin(' 'private static void ADLX('
+    $margin = $margin.Replace('private static', 'public static')
+
+    # The preset state inherits the scaling options. Include the command formatter
+    # but omit the parser and the graphics subsystem.
+    $options = Read-UxtuReference 'Services/SuperResolutionOptions.cs'
+    $scaling = Get-UxtuSection $options 'namespace Universal_x86_Tuning_Utility.Services;' 'internal static SuperResolutionProfile Parse('
+    @($scaling, '}') | Set-Content -LiteralPath SuperResolutionOptions.cs -Encoding UTF8
     $builder = Get-Content -Raw -LiteralPath PresetCommandBuilder.cs
-    $pattern = '(?s)public interface ICustomPresetCommandState\s*\{(.*?)\}[\r\n]+public sealed record'
-    $state = [regex]::Match($builder, $pattern).Groups[1].Value
-    if (!$state) { throw 'Cannot extract the reference preset interface.' }
+    $state = (Get-UxtuProperties $builder 'ICustomPresetCommandState') + (Get-UxtuProperties $scaling 'ISuperResolutionState')
     $state = $state.Replace(' { get; }',' { get; set; }')
     $state = $state.Replace('IntelAdvancedSettings { get; set; }','IntelAdvancedSettings { get; set; } = new Dictionary<string, string>();')
+    $state = $state.Replace('SuperResolution { get; set; }','SuperResolution { get; set; } = new();')
     $state = $state -replace '(Visibility \w+ \{ get; set; \})','$1 = Visibility.Collapsed;'
     $state = $state -replace '(?m)^    (\w+.*\{ get; set; \})','    public $1'
     @"
 using Universal_x86_Tuning_Utility.Services;
 using System.Windows;
 namespace System.Windows { public enum Visibility { Visible, Hidden, Collapsed } }
+namespace Universal_x86_Tuning_Utility.Services
+{
+    internal static class AutomationCommands
+    {
+        public static bool IsSupportedRaw(string name, string value) =>
+            throw new InvalidOperationException("Raw automation is outside the reference harness.");
+    }
+}
 $stub
 public sealed class State : ICustomPresetCommandState { $state
 $margin
-}
-$family
-public static void Identify(int family, int model, string name) {
-  FAM=RyzenFamily.Unknown; CPUFamily=family; CPUModel=model; CPUName=name;
-  $map
-}
-}
 }
 "@ | Set-Content -LiteralPath Stubs.cs -Encoding UTF8
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'ReferenceCases.cs') -Destination $lab

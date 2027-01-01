@@ -36,6 +36,10 @@ Check(Cmd(new State(), fire) == "", "omitted inputs");
 Check(Cmd(new State { IsCCD2Core1Enabled = true, CCD2Core1 = -8 }, fire) == "--set-coper=269484024", "second CCD packed value");
 Identify(26, 68, "AMD Ryzen 9 9950X");
 Check(FAM == RyzenFamily.GraniteRidge && TYPE == ProcessorType.Amd_Desktop_Cpu, "desktop split");
+Identify(0x15, 0x60, "AMD Carrizo");
+var legacy = new PresetHardwareContext(TYPE, FAM, false, [], 0);
+Check(IsSmu8 && !IsZen && Cmd(new State { IsAPUTempEnabled = true, APUTemp = 85 }, legacy) == "--tctl-temp=85",
+    "SMU8 temperature uses a single upstream command");
 
 Check(IntelTuningCommands.SupportsTccOffset(0x9E) && !IntelTuningCommands.SupportsCurve(0x9E), "Coffee Lake TCC model gate, V/F unavailable");
 Check(IntelTuningCommands.IsAvailable("intel-volt-cpu", 0x9E) && IntelTuningCommands.IsAvailable("intel-volt-cache", 0x9E), "flat core and cache gates");
@@ -85,8 +89,8 @@ foreach (var (fixture, signature, expectedModel, expectedCurve) in new (string, 
     ("10th gen Comet Lake-H alternative", 0xA0652, 0xA5, true)
 })
 {
-    int model = (signature >> 4 & 15) | (signature >> 12 & 0xF0);
-    Check(model == expectedModel && IntelTuningCommands.IsAvailable("intel-volt-cpu", model) &&
+    var (family, model, _) = DecodeSignature(signature);
+    Check(family == 6 && model == expectedModel && IntelTuningCommands.IsAvailable("intel-volt-cpu", model) &&
         IntelTuningCommands.IsAvailable("intel-volt-cache", model) &&
         IntelTuningCommands.IsAvailable("intel-tcc-offset", model) &&
         IntelTuningCommands.IsAvailable("intel-vf-core", model) == expectedCurve &&

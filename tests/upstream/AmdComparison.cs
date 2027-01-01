@@ -27,6 +27,7 @@ internal static class AmdComparison
 {
     public static void Run()
     {
+        ComparePreZen();
         var labels = new HashSet<AmdFamily>();
         var candidates = new List<(CpuIdentity Cpu, AmdFamily Family)>();
         int signatures = 0, traces = 0, encodings = 0;
@@ -135,6 +136,37 @@ internal static class AmdComparison
             }
         }
         Console.WriteLine($"PASS AMD: {pairs * 2} thermal boundary traces and {curves} curve traces across {pairs} SKU/CPUID pairs");
+    }
+
+    // UXTU 27.1.0 recognizes legacy families and enables SMU8 on three of them.
+    // Sharing a temperature command name with Zen does not make these routes compatible.
+    private static void ComparePreZen()
+    {
+        var fixtures = new (int Signature, Family.RyzenFamily Expected, bool Smu8)[]
+        {
+            (0x00000F01, Family.RyzenFamily.K8, false),
+            (0x00100F02, Family.RyzenFamily.K10, false),
+            (0x00300F03, Family.RyzenFamily.K12, false),
+            (0x00700F04, Family.RyzenFamily.K16, false),
+            (0x00600F25, Family.RyzenFamily.Vishera, false),
+            (0x00660F06, Family.RyzenFamily.Carrizo, true),
+            (0x00660F57, Family.RyzenFamily.BristolRidge, true),
+            (0x00670F08, Family.RyzenFamily.StoneyRidge, true)
+        };
+        foreach (var (signature, expected, smu8) in fixtures)
+        {
+            var cpu = CpuDetection.FromSignature("AuthenticAMD", signature, "AMD " + expected);
+            var decoded = Family.DecodeSignature(signature);
+            Check(decoded == (cpu.Family, cpu.Model, cpu.Stepping), $"CPUID decode for {expected}");
+            Family.Identify(decoded.Family, decoded.Model, cpu.Name);
+            Addresses.setAddresses();
+            Check(Family.FAM == expected && Family.IsPreZen && Family.IsSmu8 == smu8 &&
+                (Resolve("tctl-temp") != null) == smu8, $"Upstream legacy routing for {expected}");
+            var detected = AmdPlatform.Identify(cpu);
+            Check(detected == AmdFamily.Unknown && AmdPlatform.Select(detected) is null,
+                $"Unexpected Mini route for {expected}");
+        }
+        Console.WriteLine($"PASS AMD: {fixtures.Length} pre-Zen signatures decoded and excluded from Mini tuning");
     }
 
     private static void CompareRoutes(AmdPlatform platform)

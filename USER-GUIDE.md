@@ -207,7 +207,7 @@ In a source checkout, start with `AGENTS.md` for the project map. Use Windows x6
 .\Build.ps1 -SkipUpstream
 ```
 
-This runs simulated CPU and WPF tests and offline maintenance checks. It writes the hardware catalog and UI previews under `artifacts\`. For the optional comparison with full UXTU, omit `-SkipUpstream` and provide a local Git checkout containing `555d9dec2918dc26033724b68980782fe1f76005`. The default sibling directory is `..\Universal-x86-Tuning-Utility`.
+This checks application dependencies, runs simulated CPU and WPF tests and exercises installer maintenance offline. It writes the hardware catalog and UI previews under `artifacts\`. For the optional comparison with [UXTU 27.1.0](https://github.com/JamesCJ60/Universal-x86-Tuning-Utility/tree/8069506e77641911105294c5135a6538c5b80095), omit `-SkipUpstream` and provide a local Git checkout containing that commit. The default sibling directory is `..\Universal-x86-Tuning-Utility`.
 
 For an MSI build, add `-InstallerOnly`. Use `-Package` instead for the MSI and both developer ZIPs. These modes inspect the generated installer without installing it. The MSI and self-contained ZIP include the runtime. The framework-dependent ZIP needs the x64 .NET 10 Desktop Runtime.
 

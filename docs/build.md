@@ -56,7 +56,7 @@ To regenerate the catalog separately, append `-- --support-catalog "$PWD\artifac
 
 ### Optional upstream comparison
 
-The default build includes this step between the WPF and maintenance suites. It requires Git and a local checkout containing commit `555d9dec2918dc26033724b68980782fe1f76005`. The default sibling path is shown here. To run just the comparison, use the second command instead of the first.
+The default build includes this step between the WPF and maintenance suites. It requires Git and a local checkout containing [UXTU 27.1.0](https://github.com/JamesCJ60/Universal-x86-Tuning-Utility/tree/8069506e77641911105294c5135a6538c5b80095) at commit `8069506e77641911105294c5135a6538c5b80095`. The working branch can point elsewhere. The default sibling path is shown here. To run just the comparison, use the second command instead of the first.
 
 ```powershell
 .\Build.ps1 -Upstream ..\Universal-x86-Tuning-Utility
@@ -64,6 +64,8 @@ The default build includes this step between the WPF and maintenance suites. It 
 ```
 
 [The harness](../tests/upstream/Test-UpstreamReference.ps1) reads selected Git blobs at the pinned revision, builds a temporary console project with simulated transports and removes the temporary project afterward. It builds Mini.Core in Release. The temporary directory resolves its SDK separately, so check the SDK selected there if the harness rejects it. `-ReferenceOnly` on the harness runs the upstream baseline alone. Mini-specific support beyond that baseline needs its own local tests.
+
+The harness extracts the CPU decoder and command tables between named declarations. When updating the pin, review those boundaries and the files compiled in full. Keep registry access, live CPU detection and driver calls out of the comparison. Run both modes and check the [hardware results](hardware-results.md#optional-reference-comparison). The original [26.4.0 source attribution](../THIRD-PARTY-NOTICES.md#universal-x86-tuning-utility) describes where Mini started.
 
 ## Build packages when requested
 

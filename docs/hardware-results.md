@@ -56,9 +56,10 @@ Use the [IntelAdapter](../src/Mini.Core/Intel/IntelAdapter.cs) constructor with 
 
 ## Optional reference comparison
 
-By default, `.\Build.ps1` also compares Mini with a sibling Git checkout of Universal x86 Tuning Utility containing [commit 555d9de](https://github.com/JamesCJ60/Universal-x86-Tuning-Utility/tree/555d9dec2918dc26033724b68980782fe1f76005). The [reference script](../tests/upstream/Test-UpstreamReference.ps1) runs selected source files at that commit against simulated transports. It never launches the full application. See [comparison commands](build.md#optional-upstream-comparison).
+By default, `.\Build.ps1` also compares Mini with a sibling Git checkout of [Universal x86 Tuning Utility 27.1.0 at 8069506](https://github.com/JamesCJ60/Universal-x86-Tuning-Utility/tree/8069506e77641911105294c5135a6538c5b80095). The [reference script](../tests/upstream/Test-UpstreamReference.ps1) runs selected source files at that commit against simulated transports. It never launches the full application. See [comparison commands](build.md#optional-upstream-comparison).
 
 - [IntelComparison](../tests/upstream/IntelComparison.cs) checks all 256 model IDs and compares 208 register traces. Mini enables temperature on 13 additional models. For those, the test compares the six-bit register operation with the upstream helper. Upstream does not enable these models in its own temperature table.
 - [AmdComparison](../tests/upstream/AmdComparison.cs) compares family selection, command routes and argument encoding against upstream, including range endpoints. Mini’s product table supplies the temperature ceilings and product eligibility rules.
+- UXTU 27.1.0 recognizes additional pre-Zen AMD processors and routes SMU8 commands on Carrizo, Bristol Ridge and Stoney Ridge. Eight signature fixtures check the upstream decoder and verify that Mini exposes no tuning route for those older families.
 
 One [Coffee Lake-H fixture](../tests/upstream/IntelComparison.cs) starts with `0x000185DD`, requests `0xF34185DD` and receives the original value again. Both implementations reject the unchanged offset. This comparison checks how Mini handles a mismatch. The same trace cannot identify a BIOS lock, a Windows policy or an active firmware offset.
