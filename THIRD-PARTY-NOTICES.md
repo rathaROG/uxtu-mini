@@ -1,6 +1,6 @@
 # UXTU Mini 0.2.1 · third-party notices
 
-This inventory accompanies the personal Windows x64 build and its source. Keep the [root license](LICENSE) and the [license files](licenses/) with each package. The MSI is built with [WiX Toolset SDK 5.0.2](https://www.nuget.org/packages/WixToolset.Sdk/5.0.2). Public distribution still needs a review of corresponding source and redistribution terms, including the native Microsoft libraries.
+This inventory accompanies the Windows x64 build and its source. Keep the [root license](LICENSE), this notice and the [license files](licenses/) with each package. The MSI is built with [WiX Toolset SDK 5.0.2](https://www.nuget.org/packages/WixToolset.Sdk/5.0.2). When distributing binaries, provide access to the matching source and build instructions.
 
 ## Universal x86 Tuning Utility
 
@@ -57,6 +57,6 @@ The lock file also includes 16 `runtime.<RID>.runtime.native.System.IO.Ports` pa
 ## Windows components
 
 - The self-contained build includes Microsoft.NETCore.App and Microsoft.WindowsDesktop.App for Windows x64. See the [.NET MIT license](licenses/DotNet-MIT.txt), [runtime notices](licenses/Runtime-10-NOTICES.txt), [WPF notices](licenses/WindowsDesktop-NOTICES.txt) and [Windows Forms notices](licenses/WindowsForms-NOTICES.txt). The build uses the [.NET 10.0.16 sources](https://github.com/dotnet/dotnet/tree/v10.0.16) for this notice set.
-- [Microsoft.Windows.SDK.NET.Ref 10.0.22621.57](https://www.nuget.org/packages/Microsoft.Windows.SDK.NET.Ref/10.0.22621.57) supplies Microsoft.Windows.SDK.NET.dll and WinRT.Runtime.dll. Its metadata points to the [Windows SDK license terms](https://aka.ms/WinSDKLicenseURL).
-- The [TraceEvent package](https://www.nuget.org/packages/Microsoft.Diagnostics.Tracing.TraceEvent/3.2.3) supplies FastSerialization, Dia2Lib, TraceReloggerLib and the x64 helpers KernelTraceControl.dll and msdia140.dll. Preserve applicable Microsoft notices and check the native components' redistribution terms before publishing.
+- The [TraceEvent package](https://github.com/microsoft/perfview/blob/v3.2.3/src/TraceEvent/Microsoft.Diagnostics.Tracing.TraceEvent.nuspec) supplies the managed TraceEvent, FastSerialization, Dia2Lib and TraceReloggerLib assemblies. © Microsoft Corporation. See the [MIT license](licenses/DotNet-MIT.txt).
+- Mini uses Windows event tracing for live frame readings. The packages omit the native TraceEvent helpers `KernelTraceControl.dll` and `msdia140.dll` and the Windows Runtime projections `Microsoft.Windows.SDK.NET.dll` and `WinRT.Runtime.dll`.
 

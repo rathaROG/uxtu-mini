@@ -16,6 +16,7 @@ dotnet --list-runtimes
 
 | Check | What to inspect |
 | --- | --- |
+| [Application dependencies](../tests/packaging/Test-MiniDependencies.ps1) | Checks Release output and each publish directory for the four managed TraceEvent assemblies. Rejects unwanted DLLs anywhere in the output or the runtime dependency manifest. |
 | [Mini.Tests](../tests/Mini.Tests/Program.cs) | Simulated Intel registers, AMD firmware, CPU identification and write sessions. The generated `cpu-support-<version>.csv` lists software candidates. See [interpreting hardware results](hardware-results.md). |
 | [Mini.UiTests](../tests/Mini.UiTests/Program.cs) | WPF layout, simulated platform state, saved values, [Apply at sign-in](state.md#apply-at-sign-in), periodic reapply, reset, upgrade, shortcuts, frame timing and [overlay layout](overlay.md#change-and-verify). Inspect the output PNGs, including `home-edit-compact.png`, `home-split-compact.png`, `lunar-lake-signin-compact.png`, `pawnio-missing-compact.png`, `settings-summary-460.png`, `settings-expanded-460.png`, `reapply-options-on-460.png`, `reapply-options-paused-460.png`, `overlay-grouped.png`, `overlay-sample.png` and `overlay-display-controls-compact.png`. |
 | [Maintenance fixtures](../tests/packaging/MaintenanceTests.cs) | [Build-Maintenance.ps1](../packaging/Build-Maintenance.ps1) compiles the helper sources with a test entry point in `packaging\obj\maintenance-tests`. Tests use temporary directories, substitute tasks and child processes they create. |
@@ -44,6 +45,8 @@ With dependencies cached, use the local checkout as the only package source duri
 ```powershell
 dotnet restore UxtuMini.slnx --locked-mode --source . -p:NuGetAudit=false
 dotnet build UxtuMini.slnx -c Release --no-restore
+$app = dotnet msbuild src/Mini.App/Mini.App.csproj -p:Configuration=Release -getProperty:TargetDir
+.\tests\packaging\Test-MiniDependencies.ps1 -AppDirectory $app
 dotnet run --project tests/Mini.Tests -c Release --no-build
 dotnet run --project tests/Mini.UiTests -c Release --no-build -- "$PWD\artifacts\preview"
 .\packaging\Build-Maintenance.ps1 -Test -Destination packaging\obj\maintenance-tests
@@ -63,6 +66,8 @@ The default build includes this step between the WPF and maintenance suites. It 
 [The harness](../tests/upstream/Test-UpstreamReference.ps1) reads selected Git blobs at the pinned revision, builds a temporary console project with simulated transports and removes the temporary project afterward. It builds Mini.Core in Release. The temporary directory resolves its SDK separately, so check the SDK selected there if the harness rejects it. `-ReferenceOnly` on the harness runs the upstream baseline alone. Mini-specific support beyond that baseline needs its own local tests.
 
 ## Build packages when requested
+
+Both WPF projects keep the Windows target and minimum build while disabling the unused WinRT projections. The [app project](../src/Mini.App/Mini.App.csproj) also excludes TraceEvent's NuGet build imports that copy native helpers for kernel trace processing and symbol lookup. Mini uses managed TraceEvent sessions with live Windows providers. If a dependency update reintroduces any [excluded DLL](../THIRD-PARTY-NOTICES.md#windows-components), check its purpose and redistribution terms before changing the test. Verify FPS capture in a real game when changing these dependencies.
 
 Choose one command. Both run the local suites first. Use a fresh output directory for each package set because existing same-name files are replaced, old files can remain and checksum generation scans matching filenames. The default output is `artifacts/`. Relative overrides resolve from the calling PowerShell location. Intermediate `bin` and `obj` directories stay under their projects.
 

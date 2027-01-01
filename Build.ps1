@@ -86,6 +86,7 @@ function New-MiniPackage([bool] $bundled) {
     try {
         $bundle = $bundled.ToString().ToLowerInvariant()
         Invoke-MiniDotnet publish src/Mini.App/Mini.App.csproj -c Release --self-contained $bundle -o $app '-p:RestoreLockedMode=true' '-p:DebugType=None' '-p:DebugSymbols=false'
+        & .\tests\packaging\Test-MiniDependencies.ps1 -AppDirectory $app
         # The repository overview links to source-only screenshots and guides.
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'USER-GUIDE.md') -Destination (Join-Path $folder 'README.md')
         foreach ($item in 'Install.ps1','Uninstall.ps1','THIRD-PARTY-NOTICES.md','LICENSE','licenses') {
@@ -120,6 +121,8 @@ Push-Location -LiteralPath $PSScriptRoot
 try {
     Invoke-MiniDotnet restore UxtuMini.slnx --locked-mode
     Invoke-MiniDotnet build UxtuMini.slnx -c Release --no-restore
+    $appOutput = Invoke-MiniDotnet msbuild src/Mini.App/Mini.App.csproj '-p:Configuration=Release' '-getProperty:TargetDir'
+    & .\tests\packaging\Test-MiniDependencies.ps1 -AppDirectory $appOutput
     Invoke-MiniDotnet run --project tests/Mini.Tests -c Release --no-build -- --support-catalog (Join-Path $artifacts "cpu-support-$version.csv")
     Invoke-MiniDotnet run --project tests/Mini.UiTests -c Release --no-build -- $artifacts
     if ($SkipUpstream) {
