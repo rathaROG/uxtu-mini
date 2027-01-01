@@ -123,6 +123,29 @@ internal static class GpuReadingsCases
         var empty = Read(false);
         Check(empty.GpuId == null && empty.GpuName == null && NoNumbers(empty), "No available adapters clears GPU data");
 
+        // LibreHardwareMonitor divides changes in GPU running time by elapsed wall time.
+        // A 3 ms difference on a fully busy one-second interval gives a 100.3% sample.
+        var saturated = Card(HardwareType.GpuIntel, "igpu", "Busy integrated",
+            Sensor(SensorType.Load, "D3D 3D", 100f * 1003 / 1000));
+        Check(Read(false, saturated)[Metric.GpuLoad] == 100, "A small D3D timing overshoot stays visible at full load");
+        var active = Read(false, idle, saturated);
+        Check(From(active, saturated) && active[Metric.GpuLoad] == 100 && active[Metric.GpuPower] == null,
+            "An idle NVIDIA device cannot displace a saturated Intel GPU or supply its readings");
+        var exact = Card(HardwareType.GpuNvidia, "exact", "Full load", Sensor(SensorType.Load, "GPU Core", 100));
+        Check(From(Read(false, exact, saturated), exact), "Normalize D3D before ranking so a slight overshoot cannot beat 100%");
+        foreach (var type in new[] { HardwareType.GpuIntel, HardwareType.GpuAmd, HardwareType.GpuNvidia })
+        {
+            var d3dFallback = Card(type, "fallback", "D3D fallback",
+                Sensor(SensorType.Load, "GPU Core", 135), Sensor(SensorType.Load, "D3D 3D", 100.49f));
+            Check(Read(false, d3dFallback)[Metric.GpuLoad] == 100, $"Handle D3D timing jitter on {type} after an invalid core load");
+        }
+        foreach (float invalid in new[] { 100.5f, 135f, -0.1f, float.NaN, float.PositiveInfinity })
+        {
+            var outlier = Card(HardwareType.GpuIntel, "outlier", "Invalid D3D", Sensor(SensorType.Load, "D3D 3D", invalid));
+            Check(Read(false, outlier)[Metric.GpuLoad] == null && From(Read(false, outlier, integrated), integrated),
+                $"An invalid D3D sample ({invalid}%) cannot win adapter selection");
+        }
+
         foreach (float invalid in new[] { -1f, 100.1f, float.NaN, float.PositiveInfinity })
         {
             var bad = Card(HardwareType.GpuAmd, "5", "Invalid",
