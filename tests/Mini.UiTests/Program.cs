@@ -145,6 +145,7 @@ internal static class Program
                 await ExerciseWindow(true, false);
                 await ExerciseWindow(false, true);
                 await ExerciseWindow(false, false, startHiddenOverlay: true);
+                await WindowSizeCases.Run();
             }
             catch (Exception ex) { failure = ex; }
             finally { frame.Continue = false; }
@@ -875,20 +876,21 @@ internal static class Program
     private static void CompactHome()
     {
         Theme.Apply("Dark");
-        var desktop = new RectPx { Top = 0, Bottom = 1020 };
-        Check(MainWindow.FitToWorkArea(desktop, 1.25, 230, 680) == (136, 680, 560) &&
-            MainWindow.FitToWorkArea(desktop, 1.25, 20, 790) == (20, 790, 560),
+        Check(MainWindow.FitAxis(0, 1020, 1.25, 230, 680, 560) == (136, 680, 560) &&
+            MainWindow.FitAxis(0, 1020, 1.25, 20, 790, 560) == (20, 790, 560),
             "The default and user-resized heights fit above the taskbar at 125 percent scaling");
-        Check(MainWindow.FitToWorkArea(desktop, 1.25, 20, 560) == (20, 560, 560) &&
-            MainWindow.FitToWorkArea(desktop, 1.25, 20, 615) == (20, 615, 560),
+        Check(MainWindow.FitAxis(0, 1020, 1.25, 20, 560, 560) == (20, 560, 560) &&
+            MainWindow.FitAxis(0, 1020, 1.25, 20, 615, 560) == (20, 615, 560),
             "Showing a smaller window preserves its height below the default");
-        var upper = new RectPx { Top = -1080, Bottom = -60 };
-        Check(MainWindow.FitToWorkArea(upper, 1.5, -525, 790) == (-720, 680, 560) &&
-            MainWindow.FitToWorkArea(new RectPx { Bottom = 900 }, 1.5, 20, 680) == (0, 600, 560),
+        Check(MainWindow.FitAxis(-1080, -60, 1.5, -525, 790, 560) == (-720, 680, 560) &&
+            MainWindow.FitAxis(0, 900, 1.5, 20, 680, 560) == (0, 600, 560),
             "A shorter work area limits the height while leaving room to resize");
-        Check(MainWindow.FitToWorkArea(new RectPx { Bottom = 600 }, 2, 20, 680) == (0, 300, 300) &&
-            MainWindow.FitToWorkArea(desktop, 1.25, -720, 300) == (0, 560, 560),
+        Check(MainWindow.FitAxis(0, 600, 2, 20, 680, 560) == (0, 300, 300) &&
+            MainWindow.FitAxis(0, 1020, 1.25, -720, 300, 560) == (0, 560, 560),
             "Only work areas shorter than the minimum lower it, and taller displays restore it");
+        Check(MainWindow.FitAxis(-1200, 0, 1.5, -600, 1024, 460) == (-800, 800, 460) &&
+            MainWindow.FitAxis(0, 1920, 1.25, 1250, 576, 460) == (960, 576, 460),
+            "The saved width and horizontal position fit a different monitor's work area");
         var cpu = new CpuIdentity("GenuineIntel", 6, 94, 3, "Intel Core i7-6700HQ");
         var adapter = new IntelStub();
         var w = new MainWindow(new Preferences { Theme = "Dark" }, false, cpu, adapter);

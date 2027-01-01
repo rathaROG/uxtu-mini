@@ -21,6 +21,7 @@ namespace UxtuMini;
 public partial class MainWindow : Window
 {
     private readonly Preferences prefs;
+    private readonly Action? savePreferences;
     private readonly OverlayController overlay;
     private readonly CpuIdentity cpu;
     private readonly ICpuAdapter device;
@@ -50,7 +51,7 @@ public partial class MainWindow : Window
     internal MainWindow(Preferences preferences, bool startup, CpuIdentity? testCpu = null,
         ICpuAdapter? simulation = null, Func<DriverState>? simulatedDriver = null, Func<bool>? simulatedTray = null,
         SessionJournal? simulatedJournal = null, SignInServices? simulatedSignIn = null,
-        Func<string>? simulatedDeviceDetails = null, ResetServices? simulatedReset = null)
+        Func<string>? simulatedDeviceDetails = null, ResetServices? simulatedReset = null, Action? simulatedSave = null)
     {
         simulated = simulation != null;
         resetServices = simulated ? simulatedReset ?? ResetServices.Simulated : ResetServices.Windows;
@@ -67,7 +68,9 @@ public partial class MainWindow : Window
         if (signInServices != null) journal.Evidence = signInServices.Evidence;
         session = new(device, cpu, journal, simulated ? () => null : SystemInfo.Conflict);
         prefs = preferences;
+        savePreferences = simulated ? simulatedSave : prefs.Save;
         InitializeComponent();
+        InitializeWindowSize();
         InitializeReapplyOptions();
         BuildLabel.Text = OperationReport.Version;
         CpuName.Text = Regex.Replace(cpu.Name.Replace("(R)", "").Replace("(TM)", "").Replace("(tm)", ""),
@@ -900,9 +903,8 @@ public partial class MainWindow : Window
 
     private void Save()
     {
-        if (simulated) return;
-        try { prefs.Save(); }
-        catch (Exception ex) { MessageBox.Show(this, ex.Message, "Could not save preferences"); }
+        try { savePreferences?.Invoke(); }
+        catch (Exception ex) when (!simulated) { MessageBox.Show(this, ex.Message, "Could not save preferences"); }
     }
 
     internal void Open()

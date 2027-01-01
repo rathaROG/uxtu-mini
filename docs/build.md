@@ -23,7 +23,7 @@ dotnet --list-runtimes
 | [Maintenance fixtures](../tests/packaging/MaintenanceTests.cs) | [Build-Maintenance.ps1](../packaging/Build-Maintenance.ps1) compiles the helper sources with a test entry point in `packaging\obj\maintenance-tests`. Tests use temporary directories, substitute tasks and child processes they create. |
 | [ZIP shortcuts](../tests/packaging/Test-ZipShortcut.ps1) | Exercises shortcut creation, upgrade and removal in a temporary folder with inert targets. Reads the saved taskbar ID through the Windows Shell and checks that custom links survive. |
 
-For window sizing, compare `home-ready-compact.png` (460 × 680) with `home-window-560.png` (460 × 560). Check `reapply-options-minimum-top.png` and `reapply-options-minimum-bottom.png` for a fixed footer while scrolling. Inspect `overlay-window-560.png`, `settings-window-680.png` and `settings-expanded-576.png` for the minimum height, default height and wider layout respectively.
+For window sizing, compare `home-ready-compact.png` (460 × 680) with `home-window-560.png` (460 × 560). Check `reapply-options-minimum-top.png` and `reapply-options-minimum-bottom.png` for a fixed footer while scrolling. Inspect `overlay-window-560.png`, `settings-window-680.png` and `settings-expanded-576.png` for the minimum height, default height and wider layout respectively. The [resize tests](../tests/Mini.UiTests/WindowSizeCases.cs) use off-screen windows and a temporary preferences file to check a full exit and relaunch.
 
 The tests use console executables and PowerShell scripts. Running `dotnet test` alone misses these checks. A successful run demonstrates simulated behavior. It cannot verify live CPU changes, game compatibility, actual sign-in, UAC prompts or a Windows Installer transaction.
 
@@ -111,7 +111,7 @@ Packaging may restore additional runtime packs and [WiX SDK 5.0.2](../packaging/
 2. With Mini fully exited and UAC prompts enabled, launch from Start. Check that the prompt comes to the foreground. Cancel it and confirm Mini stays closed. Try again, approve the prompt and check that one app runs and the launcher exits.
 3. Reopen from Start with Mini visible, minimized and hidden in the tray. Each time, confirm the same window returns without another prompt or a second app process. With sign-in startup enabled, verify that opening from Start after sign-in preserves the existing session and does not repeat the sign-in action.
 4. Pin Mini from Start. Check for one taskbar icon after launch and reopen from the tray using that pin. Unpin it, pin the open window instead and repeat. Neither new pin should ask for elevation while Mini is running. Replace any legacy pin that still launches the elevated executable directly.
-5. With monitoring active, choose **Exit Mini** and immediately reopen from Start. Approve the new prompt. Check that a single new instance opens after the old one exits and no sign-in action runs.
+5. With monitoring active, drag a corner to change both dimensions. Choose **Exit Mini** and immediately reopen from Start. Approve the new prompt. Check that a single new instance opens at the chosen size after the old one exits and no sign-in action runs.
 
 ## Prepare a GitHub release
 

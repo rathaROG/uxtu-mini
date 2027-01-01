@@ -15,6 +15,8 @@ internal sealed class Preferences
     public string CloseMode { get; set; } = "Tray";
     public string Theme { get; set; } = "System";
     public string ColorVibe { get; set; } = UxtuMini.Theme.Vibes[0].Name;
+    public double? WindowWidth { get; set; }
+    public double? WindowHeight { get; set; }
     public OverlayOptions Overlay { get; set; } = new();
 
     private static string FilePath => Path.Combine(
@@ -33,6 +35,8 @@ internal sealed class Preferences
             if (value.CloseMode != "Exit") value.CloseMode = "Tray";
             if (value.Theme is not ("Dark" or "Light")) value.Theme = "System";
             value.ColorVibe = UxtuMini.Theme.FindVibe(value.ColorVibe).Name;
+            if (value.WindowWidth is not (>= MainWindow.MinimumWidth and <= short.MaxValue)) value.WindowWidth = null;
+            if (value.WindowHeight is not (>= MainWindow.MinimumHeight and <= short.MaxValue)) value.WindowHeight = null;
             return value;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)

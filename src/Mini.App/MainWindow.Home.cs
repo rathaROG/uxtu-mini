@@ -49,31 +49,68 @@ public partial class MainWindow
         UnavailableNote.Visibility = ShowIf(!string.IsNullOrWhiteSpace(UnavailableNote.Text));
     }
 
+    public const double MinimumWidth = 460;
     public const double DefaultHeight = 680;
     public const double MinimumHeight = 560;
 
+    private Size? resizeStart;
+
+    private void InitializeWindowSize()
+    {
+        if (prefs.WindowWidth is double width) Width = width;
+        if (prefs.WindowHeight is double height) Height = height;
+        SourceInitialized += (_, _) =>
+            HwndSource.FromHwnd(new WindowInteropHelper(this).Handle).AddHook(TrackResize);
+    }
+
+    // WM_SIZING precedes the user's first size change. WM_EXITSIZEMOVE also
+    // fires for moves, so only commit after a resize, once per gesture.
+    private IntPtr TrackResize(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        const int WmSizing = 0x0214, WmExitSizeMove = 0x0232;
+        if (message == WmSizing)
+            resizeStart ??= new Size(Width, Height);
+        if (message != WmExitSizeMove || resizeStart is not Size start) return IntPtr.Zero;
+        resizeStart = null;
+        if (Stopping || !IsVisible || WindowState != WindowState.Normal) return IntPtr.Zero;
+
+        // A width-only drag on a short display must preserve the preferred height.
+        bool widthChanged = Width != start.Width && Width >= MinimumWidth;
+        bool heightChanged = Height != start.Height && Height >= MinimumHeight;
+        if (widthChanged) prefs.WindowWidth = Width;
+        if (heightChanged) prefs.WindowHeight = Height;
+        if (widthChanged || heightChanged) Save();
+        return IntPtr.Zero;
+    }
+
     // Pages scroll within the user's window. Only display constraints can
-    // change its height when showing, restoring or moving between monitors.
+    // change its size when showing, restoring or moving between monitors.
     private void FitWindowToScreen(bool moving = false)
     {
         if (simulated || Stopping || !IsVisible || WindowState != WindowState.Normal ||
             !MonitorBounds.TryGet(new WindowInteropHelper(this).Handle, out var screen)) return;
-        var fit = FitToWorkArea(screen.Work, VisualTreeHelper.GetDpi(this).DpiScaleY, Top, Height);
-        if (moving && MinHeight == fit.Minimum && Height == fit.Height) return;
-        if (MinHeight != fit.Minimum) MinHeight = fit.Minimum;
-        if (Height != fit.Height) Height = fit.Height;
-        if (double.IsFinite(Top) && fit.Top != Top) Top = fit.Top;
+        var dpi = VisualTreeHelper.GetDpi(this);
+        var work = screen.Work;
+        var x = FitAxis(work.Left, work.Right, dpi.DpiScaleX, Left, Width, MinimumWidth);
+        var y = FitAxis(work.Top, work.Bottom, dpi.DpiScaleY, Top, Height, MinimumHeight);
+        if (moving && MinWidth == x.Minimum && MinHeight == y.Minimum && Height == y.Length && Width == x.Length) return;
+        if (MinWidth != x.Minimum) MinWidth = x.Minimum;
+        if (MinHeight != y.Minimum) MinHeight = y.Minimum;
+        if (Height != y.Length) Height = y.Length;
+        if (Width != x.Length) Width = x.Length;
+        if (double.IsFinite(Top) && y.Position != Top) Top = y.Position;
+        if (double.IsFinite(Left) && x.Position != Left) Left = x.Position;
     }
 
     // Work-area coordinates are physical pixels, including negative positions
     // on displays above the primary screen. Window dimensions are logical units.
-    internal static (double Top, double Height, double Minimum) FitToWorkArea(RectPx work, double scale,
-        double top, double desiredHeight)
+    internal static (double Position, double Length, double Minimum) FitAxis(int first, int last,
+        double scale, double position, double desired, double minimum)
     {
-        double start = work.Top / scale, end = work.Bottom / scale;
-        double available = Math.Floor((work.Bottom - work.Top) / scale);
-        double minimum = Math.Min(MinimumHeight, available);
-        double height = Math.Clamp(desiredHeight, minimum, available);
-        return (Math.Clamp(top, start, Math.Max(start, end - height)), height, minimum);
+        double start = first / scale, end = last / scale;
+        double available = Math.Floor((last - first) / scale);
+        minimum = Math.Min(minimum, available);
+        double length = Math.Clamp(desired, minimum, available);
+        return (Math.Clamp(position, start, Math.Max(start, end - length)), length, minimum);
     }
 }
