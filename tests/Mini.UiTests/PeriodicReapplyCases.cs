@@ -14,7 +14,8 @@ internal static class PeriodicReapplyCases
         foreach (var scenario in new[] { "once", "skip", "quiet skip", "quiet", "repeat", "manual",
             "pause", "edit", "suspend", "maintenance", "changed", "driver", "failed", "error", "interval", "initial busy",
             "pause during check", "interval during check", "deselect during write", "interval during rejection",
-            "pause with lost readings", "add with lost readings" })
+            "pause with lost readings", "add with lost readings", "startup during check", "startup during write",
+            "startup during rejection", "startup interrupted" })
             Exercise(scenario);
         foreach (var scenario in new[] { "locked", "desktop lost", "after begin", "firmware busy", "history", "bios",
             "writer busy", "reset cancel", "reset accept", "reset suspend", "marker", "new logon", "new bios",
@@ -62,7 +63,7 @@ internal static class PeriodicReapplyCases
             calls.Add(command);
             writing?.Invoke();
             if (scenario == "initial busy") return 0xFCu;
-            bool rejectRepeat = scenario is "error" or "interval during rejection";
+            bool rejectRepeat = scenario is "error" or "interval during rejection" or "startup during rejection";
             return scenario == "failed" || rejectRepeat && calls.Count > 1 ? 0xFFu : 1u;
         });
         int seconds = scenario == "once" ? 0 : 5;
@@ -70,7 +71,9 @@ internal static class PeriodicReapplyCases
         bool quiet = scenario.StartsWith("quiet");
         int prompts = 0, silent = 0;
         var clock = new Clock();
-        var services = new SignInServices(() => next, () => true,
+        bool startup = true;
+        var taskChanges = new List<bool>();
+        var services = new SignInServices(() => next, () => startup,
             () => { checking?.Invoke(); return new("A", "test", "test"); },
             (summary, _, _) =>
             {
@@ -82,6 +85,7 @@ internal static class PeriodicReapplyCases
         {
             WaitForShift = (_, _) => { silent++; return Task.FromResult(scenario != "quiet skip"); },
             WaitForRepeat = clock.Wait,
+            SetTaskEnabled = enabled => { taskChanges.Add(enabled); startup = enabled; },
             SimulatedNotification = notices.Add
         };
         // A preferences value cannot override a protected one-shot approval.
@@ -120,6 +124,34 @@ internal static class PeriodicReapplyCases
             if (scenario == "repeat") Draw(w, "reapply-running", width: 460);
             switch (scenario)
             {
+                case "startup during check":
+                case "startup during write":
+                case "startup during rejection":
+                case "startup interrupted":
+                    w.Navigate("Settings");
+                    bool deferred = false;
+                    bool interrupted = scenario == "startup interrupted";
+                    bool sent = scenario is "startup during write" or "startup during rejection";
+                    void DisableStartup()
+                    {
+                        w.SignIn.IsChecked = false;
+                        w.SignIn.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                        deferred = taskChanges.Count == 0 && !w.SignIn.IsEnabled;
+                        if (!interrupted) return;
+                        w.HandlePowerChangeAsync(PowerModes.Suspend).GetAwaiter().GetResult();
+                        w.HandlePowerChangeAsync(PowerModes.Resume).GetAwaiter().GetResult();
+                    }
+                    if (sent) writing = DisableStartup;
+                    else checking = DisableStartup;
+                    clock.Tick();
+                    Check(deferred && calls.Count == (sent ? 2 : 1) && clock.Delays is [5] &&
+                        notices.Count == (scenario == "startup during rejection" ? 1 : 0),
+                        $"A Windows startup change vetoes unsent work and waits for active writes ({scenario})");
+                    Check(w.SignIn.IsEnabled && w.SignIn.IsChecked == interrupted && startup == interrupted &&
+                        (interrupted ? taskChanges.Count == 0 && journal.ApprovedFor(cpu)?.Targets == target :
+                            taskChanges is [false] && journal.ApprovedFor(cpu) == null && journal.PausedFor(cpu) == null),
+                        $"Startup and approval reflect the completed change or a cancelled save ({scenario})");
+                    return;
                 case "pause during check":
                     checking = () =>
                     {

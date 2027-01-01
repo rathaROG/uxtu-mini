@@ -14,7 +14,7 @@ public partial class MainWindow
     // Only the process that completed the sign-in request can start a timer.
     private SignInPlan? appliedAtSignIn;
     private CancellationTokenSource? repeatDelay;
-    private bool checkingRepeat;
+    private bool checkingRepeat, linkChangedDuringRepeat;
     private Action? pendingReapplyChange;
     private const string DesktopUnavailable = "Waiting for the Windows desktop to unlock.";
     private string? repeatWaitingReason, repeatStoppedReason;
@@ -142,6 +142,7 @@ public partial class MainWindow
                 finally
                 {
                     checkingRepeat = false;
+                    linkChangedDuringRepeat = false;
                     var change = pendingReapplyChange;
                     pendingReapplyChange = null;
                     change?.Invoke();
@@ -177,7 +178,7 @@ public partial class MainWindow
 
     // Keep keyboard focus during the check. If the user actually changes
     // consent, veto any unsent request and serialize the save after completion.
-    private void SaveWhenReady(Action save, bool addingTarget = false)
+    private void SaveWhenReady(Action save, bool addingTarget = false, bool changingStartup = false)
     {
         if (!checkingRepeat)
         {
@@ -193,8 +194,11 @@ public partial class MainWindow
         pendingReapplyChange = () =>
         {
             ReapplyPanel.IsEnabled = true;
+            // A rejected write can remove approval. The user's request to
+            // change Windows startup still stands in that case.
+            bool samePlan = approval == plan || changingStartup && approval == null;
             if (!Stopping && !suspended && !busy && !checkingStartup && powerGeneration == generation &&
-                approval == plan && (offered == null || OfferedTargets() == offered && !DiscardButton.IsEnabled))
+                samePlan && (offered == null || OfferedTargets() == offered && !DiscardButton.IsEnabled))
                 save();
             else
             {
@@ -205,10 +209,11 @@ public partial class MainWindow
                     Notice(reason);
                 }
                 RefreshReapplySeconds();
+                if (changingStartup && !Stopping) _ = UpdateStartupAsync();
                 ShowReapply();
             }
         };
-        ReapplyPanel.IsEnabled = false;
+        ReapplyPanel.IsEnabled = SignIn.IsEnabled = false;
         repeatDelay?.Cancel();
     }
 

@@ -68,8 +68,9 @@ internal static class RepeatFocusCases
             if (!editBeforeDispatch && !editDuringDispatch)
             {
                 foreach (var control in new FrameworkElement[] { w.ReapplySwitch,
-                    intel ? w.ReapplyTemperature : w.ReapplyVoltage, w.ShowSkipReminder, w.ReapplySeconds })
+                    intel ? w.ReapplyTemperature : w.ReapplyVoltage, w.ShowSkipReminder, w.ReapplySeconds, w.SignIn })
                 {
+                    if (control == w.SignIn) w.Navigate("Settings");
                     FocusManager.SetFocusedElement(w, control);
                     bool lost = false;
                     control.IsEnabledChanged += (_, e) => lost |= e.NewValue is false;
@@ -87,6 +88,7 @@ internal static class RepeatFocusCases
                             $"{cpu.Name} keeps {control.Name} focused throughout a repeat (busy={busy})");
                     }
                 }
+                w.Navigate(null);
             }
             var input = (intel ? w.ThermalRow : w.VoltageRow).Number;
             string original = intel ? "84" : "-8";

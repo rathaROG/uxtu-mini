@@ -203,7 +203,7 @@ public partial class MainWindow
             enabled && !voltage && ReapplyVoltage.IsEnabled ? "Select voltage only after testing its stability." : "";
         ReapplyHelp.Visibility = ShowIf(ReapplyHelp.Text.Length > 0);
         ReapplyStatus.Visibility = Visibility.Collapsed;
-        SignIn.IsEnabled = !checkingStartup && !updatingReapply && !busy && (simulated || schedulerAvailable);
+        SignIn.IsEnabled = unlocked && pendingReapplyChange == null && (simulated || schedulerAvailable);
     }
 
     private bool schedulerAvailable;

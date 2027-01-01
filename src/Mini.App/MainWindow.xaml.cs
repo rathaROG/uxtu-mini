@@ -412,8 +412,10 @@ public partial class MainWindow : Window
         // A manual NotSent belongs to the edited text. A repeat belongs to
         // the approved values, before any text typed while it was in flight.
         if (repeating) next.ShowResults(report, partial, previousRequest);
-        if ((keepEdits || repeating) && !resumed && draft is { Count: > 0 } old && old.CacheOnly == next.CacheOnly &&
-            old.CanLink == next.CanLink && !voltageNeedsReview)
+        // Switching Link cache alone changes the editor without editing an offset.
+        if ((keepEdits || repeating) && !resumed && draft is { } old &&
+            (old.Count > 0 || repeating && linkChangedDuringRepeat) &&
+            old.CacheOnly == next.CacheOnly && old.CanLink == next.CanLink && !voltageNeedsReview)
         {
             next.Split = old.Split;
             if (old.Thermal.Edited) next.Thermal.Text = old.Thermal.Text;
@@ -461,7 +463,8 @@ public partial class MainWindow : Window
         // A refresh also sets IsChecked. Mirroring the draft must never select or discard edits.
         if (draft?.CanLink != true || VoltageRow.LinkSwitch.IsChecked == !draft.Split) return;
         CancelCountdown("The voltage controls changed.");
-        if (busy || suspended) { DisplayMode(); return; }
+        if (busy && !checkingRepeat || suspended) { DisplayMode(); return; }
+        if (checkingRepeat) linkChangedDuringRepeat = true;
         if (!draft.Split && draft.Voltage.Edited) draft.Cache.Text = draft.Voltage.Text;
         else draft.Cache.Discard();
         draft.Split = VoltageRow.LinkSwitch.IsChecked != true;
@@ -790,7 +793,7 @@ public partial class MainWindow : Window
         DetailScroll.ScrollToHome();
         if (page == "Settings")
         {
-            if (!simulated) _ = UpdateStartupAsync();
+            if (!simulated && pendingReapplyChange == null) _ = UpdateStartupAsync();
             _ = LoadDeviceDetailsAsync();
         }
     }
@@ -806,9 +809,13 @@ public partial class MainWindow : Window
 
     private void SetStartup(object sender, RoutedEventArgs e)
     {
-        if (signInServices == null) return;
-        CancelCountdown("The Windows startup setting changed.");
-        _ = UpdateStartupAsync(SignIn.IsChecked == true);
+        if (signInServices == null || !SignIn.IsEnabled) return;
+        bool enabled = SignIn.IsChecked == true;
+        SaveWhenReady(() =>
+        {
+            CancelCountdown("The Windows startup setting changed.");
+            _ = UpdateStartupAsync(enabled);
+        }, changingStartup: true);
     }
 
     private async Task<string?> UpdateStartupAsync(bool? requested = null)

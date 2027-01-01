@@ -83,6 +83,7 @@ internal static class Program
         IntelReopenCases.Run();
         ReapplyOptionsCases.Run();
         PeriodicReapplyCases.Run();
+        RepeatLinkCases.Run();
         RepeatFocusCases.Run();
         RepeatBadgeCases.Run();
         ReapplyNotificationCases.Run();
