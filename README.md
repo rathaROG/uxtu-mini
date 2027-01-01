@@ -27,25 +27,27 @@ Setup recognizes earlier private MSI builds and ZIP installations with a valid i
 
 ## Set a temperature or voltage
 
-1. Move a slider or enter a whole number. In the input box, Up and Down adjust the value by one. **Apply** becomes available when a valid value changes. **Discard** cancels pending edits.
+Home shows the available controls. **Now** is the live CPU temperature. Hover over it for the sensor name. **Temperature limit** is the target where the CPU throttles. The two values can differ.
+
+1. Move a slider or enter a whole number. In the input box, Up and Down adjust the value by one. **Apply** becomes available when a valid value changes. **Discard** appears while you have pending edits and cancels them without sending a request.
 2. Choose **Apply** and check the values in the confirmation. Mini sends only your edits. With **Link cache** on, one voltage edit requests both Intel Core and Cache. Temperature runs first, followed by voltage. A failure can leave earlier changes active.
 3. Read the badge and message next to each control. Hover over the badge for details. Closing Mini leaves applied changes in effect.
 
-The maximum temperature is a throttling target. A live sensor reading can differ from it. The available range depends on the processor and firmware. A manufacturer may configure a lower limit than the maximum offered in Mini.
+The available range depends on the processor and firmware. A manufacturer may configure a lower limit than the maximum offered in Mini.
 
 | CPU | Temperature | Voltage |
 | --- | --- | --- |
-| Intel | A supported, writable thermal offset is required. Enter the target in °C. The range starts at 40 °C or higher, depending on the processor. | Flat offsets range from −250 to 0 mV. With both domains available, turn off **Link cache** to edit Core and Cache separately. |
+| Intel | A supported, writable thermal offset is required. Enter the target in °C. The range starts at 40 °C or higher, depending on the processor. | Flat offsets range from −250 to 0 mV. With both domains available, turn off **Link cache** to split **Voltage offset** into **Core offset** and **Cache offset**. |
 | AMD Ryzen | The exact product and CPU family must match. Targets start at 60 °C and stop at the model-specific ceiling. | Eligible products use all-core Curve Optimizer steps from −50 to 0. Steps have no fixed conversion to mV. |
 
-Some Intel models, including Core Ultra 200U, 200V and Series 3 Panther Lake, offer temperature control only. An unavailable voltage row does not prevent you from using a supported temperature control. Mini checks each model independently. Firmware can also reject a request on a recognized CPU.
+Some Intel models, including Core Ultra 200U, 200V and Series 3 Panther Lake, offer temperature control only. When only one control is available, Mini explains why the other is missing below the slider. If neither is available, **Monitoring only** offers a **Game overlay** link that opens the editor without enabling it. Mini checks each model independently. Firmware can also reject a request on a recognized CPU.
 
 ### Understand the result
 
 | Badge | Meaning |
 | --- | --- |
 | **Verified** | The Intel register matched the request. This checks the offset or temperature target. It cannot confirm stability or measure the voltage delivered under load. |
-| **Accepted** | AMD firmware acknowledged the command. The note says **Last sent … · unverified** because Mini cannot read the target back. Some processors need two temperature commands. Check the message if only one succeeded. |
+| **Accepted** | AMD firmware acknowledged the command. The note says **Last sent … · Unverified** because Mini cannot read the target back. Some processors need two temperature commands. Check the message if only one succeeded. |
 | **Not sent** | Mini stopped before sending the request or command. Check the reason before trying again. |
 | **Failed** | A command failed or verification disagreed. For example, a requested negative offset that still reads back as 0 mV failed verification. The result alone cannot identify a BIOS lock or Windows policy. |
 | **Skipped** | Mini left a later step out of the sequence, usually after an earlier problem. |
@@ -57,11 +59,11 @@ On Intel, Mini can show the previous request when you reopen it after an upgrade
 
 ### Saved values and Reset
 
-Mini keeps one protected CPU record for the machine. Only the matching CPU and Windows account can reuse its saved inputs. A request from another account can replace that record. Compare the number in the editor with the Intel **Read back** line. If Mini warns that the exact offset differs, the rounded mV value can look identical. AMD can show a saved or last-sent target only.
+Mini keeps one protected CPU record for the machine. Only the matching CPU and Windows account can reuse its saved inputs. A request from another account can replace that record. On Intel, **Current** or **Current limit** beside a field shows the CPU setting when it differs from the number in the editor. A failed request shows its target and any available readback in the message. If Mini warns that the exact offset differs, the rounded mV value can look identical. AMD can show a saved or last-sent target only.
 
 When there are no pending edits, **Apply saved** offers eligible saved values that may need restoring. If only temperature needs restoring, the button shows the target, such as **Apply 80 °C**. AMD targets can be offered again after opening Mini or waking the computer. Check the confirmation before sending them. To request a zero voltage offset, enter `0` manually and choose **Apply**.
 
-**Reset** becomes available when Mini has a matching CPU record to clear. **Reboot and reset** clears saved CPU values, pending edits and active or paused sign-in selections for this CPU and account. It then asks Windows to restart. Mini sends no CPU command during Reset. Firmware initializes the CPU using its configured settings. Mini cannot infer the motherboard’s factory defaults.
+Open **Settings → CPU settings → Reset and restart…** to clear a matching CPU record. The action stays disabled if there is nothing to clear. Confirming **Reboot and reset** clears saved CPU values, pending edits and active or paused sign-in selections for this CPU and account. It then asks Windows to restart. Mini sends no CPU command during Reset. Firmware initializes the CPU using its configured settings. Mini cannot infer the motherboard’s factory defaults.
 
 Reset leaves the BIOS, Windows startup preference, overlay settings and reports intact. If Mini cannot clear the record, it skips the restart. If Windows declines to restart, **Apply at sign-in** stays off and you can restart manually. After an interrupted write, Mini must verify a new Windows boot before Reset can clear the warning.
 
@@ -70,12 +72,12 @@ Reset leaves the BIOS, Windows startup preference, overlay settings and reports 
 **Apply at sign-in** is off by default. Turn it on only for values you have tested for stability. Mini applies the selected values once when you sign in to Windows. **Reapply every** controls whether Mini repeats them afterward.
 
 1. Apply the values manually and check the results.
-2. Turn on **Apply at sign-in** below the sliders. Mini also enables **Start at Windows sign-in**.
-3. Switch on **CPU voltage**, **Max CPU temperature**, or both. Mini saves each selection immediately. If you leave both off, Mini sends no CPU settings and the main switch returns to off on the next launch.
-4. Leave **Show reminder for skip (Hold Shift)** on to see the countdown, or turn it off to hide the popup. You can still hold **Shift** to skip.
+2. Turn on **Apply at sign-in** on Home to reveal its options. Mini also enables **Start Mini with Windows**.
+3. Check the targets beside the switches. Select **Voltage offset** (**Curve Optimizer** on AMD), **Temperature limit**, or both. Mini saves each selection immediately. If you leave both off, Mini sends no CPU settings and the main switch returns to off on the next launch.
+4. Leave **Show reminder** on to see the countdown, or turn it off to hide the popup. You can still hold **Shift** to skip.
 5. Leave **Reapply every** at **None** (the default) to apply once. Choose **5 seconds**, **10 seconds**, **30 seconds** or **60 seconds** to repeat. The first interval starts only after Mini successfully applies the selected values at sign-in. Opening Mini manually never starts repeats.
 
-If a switch is unavailable, apply or discard pending edits and read the hint below the choices. On Intel, Mini can also offer an existing negative offset that it can read and reproduce exactly when saved offsets are missing. Check which domains and numbers are listed before selecting voltage. On AMD, selecting a setting authorizes Mini to send the acknowledged target again even though readback is unavailable.
+If a switch is unavailable, apply or discard pending edits and read the hint under **Apply at sign-in**. On Intel, Mini can also offer an existing negative offset that it can read and reproduce exactly when saved offsets are missing. Check which domains and numbers are listed before selecting voltage. On AMD, selecting a setting authorizes Mini to send the acknowledged target again even though readback is unavailable.
 
 ### Skip this sign-in
 
@@ -85,7 +87,7 @@ Mini waits for your desktop to unlock. With the reminder on, the **10-second cou
 
 Repeats run while Mini is open, including in the tray. Mini checks the approved settings before each repeat. Intel skips writes when every selected value already matches exactly. AMD sends the selected values again because readback is unavailable. Each interval starts when the previous check finishes. Changing the interval restarts the timer without applying anything immediately.
 
-When you select an interval, the word beside **Reapply every** shows its status. Hover over the word or dropdown for details.
+When you select an interval, the word beside **Reapply every** shows its status. Hover over the word or dropdown for details. Turning off **Apply at sign-in** folds the options away. **Paused** beside the heading shows that Mini remembers your targets and interval. If a failure clears approval, **Stopped** can appear beside the heading.
 
 | Status | Meaning |
 | --- | --- |
@@ -96,7 +98,7 @@ When you select an interval, the word beside **Reapply every** shows its status.
 | **Paused** | You turned off **Apply at sign-in** and Mini remembers your selection. |
 | **Off** | No values are selected for sign-in. |
 
-Locking Windows, switching to the secure desktop for an administrator prompt, or briefly losing access to the CPU or Windows startup history can delay a repeat. Mini checks again at the next interval without sending catch-up requests. Opening **Reset** holds off repeats while the dialog is open. Cancelling leaves the schedule intact.
+Locking Windows, switching to the secure desktop for an administrator prompt, or briefly losing access to the CPU or Windows startup history can delay a repeat. Mini checks again at the next interval without sending catch-up requests. Opening **Reset and restart…** holds off repeats while the dialog is open. Cancelling leaves the schedule intact.
 
 If AMD firmware reports **Busy** partway through a repeat, Mini keeps the saved values and tries the full request again at the next interval only when the same commands and values were already accepted in this session. A busy reply during the initial sign-in request never starts repeats.
 
@@ -104,13 +106,13 @@ If AMD firmware reports **Busy** partway through a repeat, Mini keeps the saved 
 | --- | --- |
 | Stop repeats and keep the one-time sign-in request | Set **Reapply every** to **None**. |
 | Pause automatic CPU changes and keep Mini starting with Windows | Turn off **Apply at sign-in**. Mini remembers your selections for the next time you enable it. |
-| Stop Mini starting with Windows and clear active or paused selections | Turn off **Settings → Start at Windows sign-in**. |
+| Stop Mini starting with Windows and clear active or paused selections | Turn off **Settings → Start Mini with Windows**. |
 
-Background checks keep keyboard focus on the CPU inputs, sign-in switches, interval list and **Start at Windows sign-in** in Settings. If you change a sign-in setting or the interval during a check, Mini finishes any request already sent before saving the change.
+Background checks keep keyboard focus on the CPU inputs, sign-in switches, interval list and **Start Mini with Windows** in Settings. If you change a sign-in setting or the interval during a check, Mini finishes any request already sent before saving the change.
 
 Editing a CPU value stops future repeats. If the edit cancels a check before Mini sends anything, the other values keep their result badges. Choose **Discard** to restore the previous value and its badge. If a request is already in progress, it can finish while your new text stays pending.
 
-On Intel, switching **Link cache** changes the editor immediately and stops repeats without sending a voltage request. Repeats also stop when you change the selected targets, start a manual request, confirm **Reset**, choose **Check again**, suspend Windows or exit Mini. Waking the computer or reopening Mini does not restart the schedule.
+On Intel, switching **Link cache** changes the editor immediately and stops repeats without sending a voltage request. Repeats also stop when you change the selected targets, start a manual request, confirm **Reboot and reset**, choose **Check again**, suspend Windows or exit Mini. Waking the computer or reopening Mini does not restart the schedule.
 
 ### Check the outcome
 
@@ -118,7 +120,7 @@ If an automatic request fails, Mini shows **Reapply failed** for three seconds a
 
 A temporary conflict can skip the initial sign-in request. A BIOS version change, missed startup, unverifiable shutdown, firmware rejection, partial write or uncertain result can turn **Apply at sign-in** off. Applying a different value manually, adding an unapproved setting or requesting a zero offset clears approval. Repeating an approved nonzero setting successfully keeps the selection.
 
-If Mini cannot verify the session in which an undervolt was applied, it leaves the affected fields blank and excludes voltage from **Apply saved**. A previously approved temperature may still reapply after a compatible upgrade. Check stability before entering voltage again. A temperature-only request cannot clear a voltage warning. Use **Reset** if you want to discard the saved settings.
+If Mini cannot verify the session in which an undervolt was applied, it leaves the affected fields blank and excludes voltage from **Apply saved**. A previously approved temperature may still reapply after a compatible upgrade. Check stability before entering voltage again. A temperature-only request cannot clear a voltage warning. To clear the saved settings and restart Windows, see [Reset](#saved-values-and-reset).
 
 ## Game overlay
 
@@ -177,11 +179,11 @@ The overlay follows the active window’s monitor. When the window covers the en
 
 Press **Esc** to return to the main page from Settings or Game overlay. When recording a shortcut, the first **Esc** cancels recording.
 
-**Appearance** defaults to **System**, with **Light** and **Dark** overrides. **Color vibe** offers Mint Aura (default), Ice Cool and Frost Nova. The overlay uses the selected accent for FPS and graphs.
+**Theme** defaults to **System**, with **Light** and **Dark** overrides. **Accent color** offers Mint Aura (default), Ice Cool and Frost Nova. The overlay uses the selected accent for FPS and graphs.
 
-**Start in the system tray at sign-in** keeps the main window hidden on a startup launch. Open Mini from the tray or Start. Closing the window defaults to **Minimize to tray**. To quit, use the power button beside **Settings**, the tray menu, or choose **Exit** under **When I close the window**.
+**Start in tray at sign-in** keeps the main window hidden on a startup launch. Open Mini from the tray or Start. Closing the window defaults to **Minimize to tray**. To quit, use **Exit Mini** in Settings, the tray menu, or choose **Exit** under **When I close the window**.
 
-**Settings → Device details** shows the CPU, BIOS, PawnIO package, Windows security status, available Intel mailbox samples and recent startup-history read errors. On Intel, **Previous request** lists the time, targets and results from the earlier request. A new request replaces this section with **Last request**. Waking from sleep or using **Reset** clears the displayed history. Select the text and press **Ctrl+C** to copy it. **Check again** refreshes controls without applying settings and asks before discarding pending edits.
+**Settings → Device** summarizes the CPU, driver, latest request and any warnings. **Show details** reveals the BIOS, PawnIO package, Windows security status, available Intel mailbox samples and recent startup-history read errors. On Intel, **Previous request** lists the time, targets and results from the earlier request. A new request replaces this section with **Last request**. Waking from sleep or resetting CPU settings clears the displayed history. **Copy details** copies the full report even when the details are collapsed. **Check again** refreshes controls without applying settings and asks before discarding pending edits.
 
 Mini stores preferences in `%LocalAppData%\UXTU Mini\preferences.json` and the protected CPU record in `%ProgramData%\UXTU Mini\last-dispatch.json`. **Previous request** comes from this CPU record. Each account’s protected subfolder can hold up to 64 diagnostic reports in `results.json`. These reports never authorize CPU changes.
 

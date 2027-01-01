@@ -45,6 +45,9 @@ internal static class RepeatLinkCases
             int sent = device.Count;
             Check(link.IsEnabled && link.IsChecked == linked && plan != null && ticks.Count == 1,
                 "Intel repeat starts with the expected cache mode");
+            Check(w.ReapplyVoltageLabel.Text == "Voltage offset" &&
+                w.ReapplyVoltageValue.Text == (linked ? "−8 mV" : "Core −8 mV  ·  Cache −12 mV"),
+                "The sign-in card groups equal offsets and explicitly identifies different Intel targets");
 
             // Drift forces a write unless the click arrives in preflight.
             // The second driver check runs during the post-write refresh.
@@ -60,6 +63,8 @@ internal static class RepeatLinkCases
             Check(ticks.Count == 0 && w.RepeatStatus.Text == "Stopped" && journal.ApprovedFor(cpu) == plan &&
                 journal.SavedFor(cpu) == target && device.Count == sent + (afterWrite ? 1 : 0) &&
                 device.Last == (afterWrite ? target : drifted), $"{scenario} stops repeats and never writes new values");
+            Check(w.ReapplyVoltageValue.Text == (linked ? "Core −8 mV  ·  Cache −8 mV" : "Core −8 mV  ·  Cache −12 mV"),
+                $"{scenario} does not imply a change to the approved targets");
         }
         finally { w.Exit(); }
     }

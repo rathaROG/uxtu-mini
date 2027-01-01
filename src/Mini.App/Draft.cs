@@ -11,7 +11,7 @@ internal sealed class DraftField : INotifyPropertyChanged
     internal DraftField(string title, string unit, ControlRange range, bool temperature = false,
         int? saved = null, int? lastSent = null, bool review = false, bool cleared = false)
     {
-        Title = title;
+        this.title = title;
         Unit = unit;
         Range = range;
         IsTemperature = temperature;
@@ -26,7 +26,7 @@ internal sealed class DraftField : INotifyPropertyChanged
             bool rounded = !temperature && previous < 0 && range.Current == previous && !range.ExactOffset;
             NeedsReplay = range.Current is int live ? live != previous || rounded : lastSent != previous;
             if (range.Current is null)
-                history = lastSent == previous ? $"Last sent {Format(previous)} {unit} · unverified" :
+                history = lastSent == previous ? $"Last sent {Format(previous)} {unit} · Unverified" :
                     $"Saved {Format(previous)} {unit} · current setting unknown";
             else if (rounded)
                 history = "Readback rounded · exact offset differs";
@@ -45,7 +45,8 @@ internal sealed class DraftField : INotifyPropertyChanged
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
-    public string Title { get; }
+    private readonly string title;
+    public string Title => linkedCache != null ? "Voltage offset" : title;
     public string Unit { get; }
     public string Role => IsTemperature ? "Temperature" : "Voltage";
     public bool IsTemperature { get; }
@@ -61,7 +62,8 @@ internal sealed class DraftField : INotifyPropertyChanged
     public bool HasError => !Valid && !AwaitingInput;
     private FieldResult? individual, combined;
     private string? resultInput;
-    private bool linked, partialThermal;
+    private DraftField? linkedCache;
+    private bool partialThermal;
     internal void SetResult(FieldResult? result, FieldResult? pair = null, bool partial = false)
     {
         individual = result;
@@ -70,33 +72,50 @@ internal sealed class DraftField : INotifyPropertyChanged
         resultInput = Text;
     }
 
-    internal void SetLinked(bool value)
+    internal void SetLinked(DraftField? cache)
     {
-        if (linked == value) return;
-        linked = value;
-        if (combined != null) Notify();
+        if (linkedCache == cache) return;
+        linkedCache = cache;
+        Notify();
     }
 
     // A badge describes the completed request. Don't label a new edit as
     // verified, even if the last request happened to use the same domain.
-    public FieldResult? Result => !HasError && Text == resultInput ? (linked ? combined : individual) : null;
+    public FieldResult? Result => !HasError && Text == resultInput ? (linkedCache != null ? combined : individual) : null;
     public bool HasResult => Result != null;
+    public string? CurrentText
+    {
+        get
+        {
+            if (!Range.Available || Range.Current is not int active || Result?.Status == Outcome.Failed ||
+                Valid && active == value) return null;
+            string label = IsTemperature ? "Current limit" : "Current";
+            return $"{label} {Format(active)} {Unit}";
+        }
+    }
+    public bool HasCurrentText => CurrentText != null;
+
+    internal bool UnavailableExplained { private get; set; }
     public string? Note
     {
         get
         {
-            string? hint = !Range.Available ? Range.Unavailable :
-                HasError ? $"Enter a whole number between {Range.Min} and {Range.Max}." :
-                Range.Current is int active ? $"Read back {Format(active)} {Unit}" : null;
-            string? message = Result?.Message;
+            string? hint = !Range.Available && !(UnavailableExplained && HasResult) ? Range.Unavailable :
+                HasError ? $"Enter a whole number between {Range.Min} and {Range.Max}." : null;
+            string? message = Result?.Note;
             if (partialThermal && !HasError && message == null)
                 message = "Only part of the last limit was accepted. The effective target is unknown.";
-            if (!string.IsNullOrEmpty(message))
-                hint = string.IsNullOrEmpty(hint) ? message : $"{hint.TrimEnd('.')} · {message}";
-            if (string.IsNullOrEmpty(hint)) return history;
-            return history is null ? hint : $"{hint.TrimEnd('.')} · {history}";
+            hint = Join(hint, message);
+            if (linkedCache is { Range.Current: int cache } && cache != Range.Current)
+                hint = Join(hint, $"Cache currently {Format(cache)} mV");
+            else if (linkedCache is { Range.Current: < 0, Range.ExactOffset: false } && Range.ExactOffset)
+                hint = Join(hint, "Cache readback rounded · exact offset differs");
+            return Join(hint, history);
         }
     }
+
+    private static string? Join(string? first, string? second) =>
+        string.IsNullOrEmpty(first) ? second : string.IsNullOrEmpty(second) ? first : $"{first.TrimEnd('.')} · {second}";
 
     private readonly string? history;
     private readonly bool startsBlank;
@@ -154,13 +173,15 @@ internal sealed class Draft
         CacheOnly = intel && !core.Available && cache.Available;
         bool cacheFlagged = intel && (reviewCache ?? reviewVoltage);
         voltageNeedsReview = reviewVoltage || cacheFlagged;
-        Voltage = new(CacheOnly ? "Cache" : intel ? "Core" : "All cores", intel ? "mV" : "steps",
+        string title = !intel ? "Curve Optimizer" : CacheOnly ? "Cache offset" :
+            core.Available ? "Core offset" : "Voltage offset";
+        Voltage = new(title, intel ? "mV" : "steps",
             CacheOnly ? cache : core, saved: CacheOnly ? saved?.Cache : saved?.Core,
             lastSent: CacheOnly ? lastSent?.Cache : lastSent?.Core,
             review: CacheOnly ? cacheFlagged : reviewVoltage, cleared: offsetsCleared);
-        Cache = new("Cache", "mV", cache, saved: saved?.Cache, lastSent: lastSent?.Cache,
+        Cache = new("Cache offset", "mV", cache, saved: saved?.Cache, lastSent: lastSent?.Cache,
             review: cacheFlagged, cleared: offsetsCleared);
-        Thermal = new("Max CPU temperature", "°C", caps.Temperature, temperature: true,
+        Thermal = new("Temperature limit", "°C", caps.Temperature, temperature: true,
             saved: saved?.Temperature, lastSent: lastSent?.Temperature);
         // Do not infer consent for Cache from a Core retest. The user can
         // still explicitly link the pair before entering an offset.
@@ -178,7 +199,7 @@ internal sealed class Draft
         set
         {
             split = value;
-            Voltage.SetLinked(CanLink && !split);
+            Voltage.SetLinked(CanLink && !split ? Cache : null);
         }
     }
 

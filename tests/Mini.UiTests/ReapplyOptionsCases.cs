@@ -6,6 +6,7 @@ using System.Windows.Controls.Primitives;
 using UxtuMini;
 using UxtuMini.Core;
 using UxtuMini.Core.Amd;
+using UxtuMini.Core.Intel;
 using UxtuMini.Platform;
 using static Program;
 
@@ -28,7 +29,8 @@ internal static class ReapplyOptionsCases
         int writes = 0;
         var device = AmdAdapter.Simulate(cpu, _ => { writes++; return 1; });
         var plan = SignInPlan.Approve(journal, cpu, targets, device.Probe(), evidence, "bios");
-        var w = new MainWindow(prefs, false, cpu, device, simulatedJournal: journal, simulatedSignIn: services);
+        var driver = DriverState.Ready;
+        var w = new MainWindow(prefs, false, cpu, device, () => driver, simulatedJournal: journal, simulatedSignIn: services);
         try
         {
             w.SignIn.IsChecked = true;
@@ -80,6 +82,61 @@ internal static class ReapplyOptionsCases
             SelectInterval(0, 0);
             Check(w.ReapplySwitch.IsChecked == true && w.SignIn.IsChecked == true,
                 "None stops repetition while keeping Apply at sign-in enabled");
+            driver = DriverState.Missing;
+            w.RefreshAsync().GetAwaiter().GetResult();
+            Check(w.ReapplyPanel.Visibility == Visibility.Visible && w.ReapplyOptions.Visibility == Visibility.Visible &&
+                w.ReapplyVoltage.Visibility == Visibility.Visible && w.ReapplyTemperature.Visibility == Visibility.Visible &&
+                w.ReapplyVoltage.IsEnabled && w.ReapplyTemperature.IsEnabled && w.ReapplySwitch.IsEnabled &&
+                w.ReapplyVoltageValue.Text == "−8 steps" && w.ReapplyTemperatureValue.Text == "84 °C",
+                "Driver loss cannot hide active approvals or their revocation controls");
+            w.ReapplyVoltage.IsChecked = false;
+            Click(w.ReapplyVoltage);
+            Check(journal.ApprovedFor(cpu)?.Targets == new TuneRequest(84) &&
+                w.ReapplyVoltage.Visibility == Visibility.Collapsed && w.ReapplyTemperature.IsEnabled,
+                "Only the remaining approved target stays visible without a driver");
+            w.ReapplySwitch.IsChecked = false;
+            Click(w.ReapplySwitch);
+            Check(w.ReapplyPanel.Visibility == Visibility.Visible && w.ReapplyOptions.Visibility == Visibility.Collapsed &&
+                w.ReapplyHeaderStatus.Text == "Paused" && w.ReapplySummary.Text == "84 °C  ·  Once" &&
+                !w.ReapplySwitch.IsEnabled && journal.ApprovedFor(cpu) == null && writes == 0,
+                "Pausing without a driver shows just the one-time selection and cannot reauthorize it");
+            driver = DriverState.Ready;
+            w.RefreshAsync().GetAwaiter().GetResult();
+            Check(w.ReapplySwitch.IsEnabled && w.ReapplySummary.Text == "84 °C  ·  Once" &&
+                w.ReapplyHeaderStatus.Text == "Paused" && journal.ApprovedFor(cpu) == null && writes == 0,
+                "Restoring controls makes the remembered choice available without resuming automatically");
+        }
+        finally { w.Close(); }
+        CacheOnly(services, evidence);
+    }
+
+    private static void CacheOnly(SignInServices services, SignInEvidence evidence)
+    {
+        var cpu = new CpuIdentity("GenuineIntel", 6, 94, 3, "Intel Core i7-6700HQ");
+        var target = new TuneRequest(Cache: -25);
+        var journal = SessionJournal.Simulated();
+        journal.Evidence = services.Evidence;
+        journal.Begin(cpu, target);
+        journal.Complete(false, [new("Cache", Outcome.Verified, "ok", VoltageDomain.Cache)]);
+        // The CPU reports no programmable thermal offset. Allow only mailbox queries.
+        var device = new IntelAdapter(cpu, _ => 0, (reg, command) =>
+        {
+            if (reg != 0x150 || (byte)(command >> 32) != 0x10)
+                throw new InvalidOperationException("Unexpected CPU write");
+        });
+        SignInPlan.Approve(journal, cpu, target, device.Probe(), evidence, "bios");
+        var w = new MainWindow(new Preferences(), false, cpu, device, simulatedJournal: journal, simulatedSignIn: services);
+        try
+        {
+            w.SignIn.IsChecked = true;
+            w.RefreshAsync().GetAwaiter().GetResult();
+            Check(w.ReapplyVoltage.Visibility == Visibility.Visible && w.ReapplyVoltage.IsChecked == true &&
+                w.ReapplyVoltageValue.Text == "Cache −25 mV" && w.ReapplyTemperature.Visibility == Visibility.Collapsed,
+                "A cache-only approval never implies consent to change Core or an unsupported temperature");
+            w.ReapplySwitch.IsChecked = false;
+            Click(w.ReapplySwitch);
+            Check(w.ReapplySummary.Text == "Cache −25 mV  ·  Once" && journal.PausedFor(cpu) == target,
+                "The paused summary names the one approved Intel domain");
         }
         finally { w.Close(); }
     }
@@ -121,19 +178,39 @@ internal static class ReapplyOptionsCases
                 w.ApplyAtSignInTitle.ActualWidth >= w.ApplyAtSignInTitle.DesiredSize.Width,
                 $"{name}: the switch and its visible heading both say Apply at sign-in");
             var master = (Border)w.ReapplySwitch.Template.FindName("Rail", w.ReapplySwitch);
+            if (!enabled)
+            {
+                Check(w.ReapplyOptions.Visibility == Visibility.Collapsed &&
+                    w.ReapplyHeaderBadge.Visibility == Visibility.Visible && w.ReapplyHeaderStatus.Text == "Paused" &&
+                    AutomationProperties.GetItemStatus(w.ReapplySwitch) == "Paused" &&
+                    w.ReapplySummary.Visibility == Visibility.Visible &&
+                    w.ReapplySummary.Text == "−8 steps  ·  84 °C  ·  Every 60 seconds" &&
+                    AutomationProperties.GetHelpText(w.ReapplySwitch).Contains(w.ReapplySummary.Text) &&
+                    w.ReapplySwitch.IsEnabled && !w.ReapplySeconds.IsEnabled && switches.Skip(1).All(t => !t.IsEnabled) &&
+                    w.ReapplyPanel.ActualHeight < 90 && Right(w.ReapplySummary) <= Left(master),
+                    $"{name}: the collapsed header shows the selected targets and interval alongside the master switch");
+                continue;
+            }
+            Check(w.ReapplyOptions.Visibility == Visibility.Visible && w.ReapplyHeaderBadge.Visibility == Visibility.Collapsed &&
+                w.ReapplySummary.Visibility == Visibility.Collapsed && w.ReapplyVoltageLabel.Text == "Curve Optimizer" &&
+                w.ReapplyVoltageValue.Text == "−8 steps" && w.ReapplyTemperatureValue.Text == "84 °C" &&
+                AutomationProperties.GetItemStatus(w.ReapplyVoltage) == "−8 steps" &&
+                AutomationProperties.GetItemStatus(w.ReapplyTemperature) == "84 °C",
+                $"{name}: expanded target switches show the values to be applied");
             Check(switches.All(toggle => toggle.GetType() == typeof(ToggleButton) &&
                 toggle.Style == w.FindResource("Switch") && toggle.Visibility == Visibility.Visible &&
-                toggle.IsEnabled == (enabled || toggle == w.ReapplySwitch) &&
+                toggle.IsEnabled &&
                 toggle.Template.FindName("Rail", toggle) is Border { ActualWidth: > 0 } rail &&
                 Math.Abs(Right(rail) - Right(master)) <= 0.5),
                 $"{name}: the four switches share one style and aligned rails");
-            Check(w.ShowSkipReminder.Content is "Show reminder for skip (Hold Shift)" &&
+            Check(AutomationProperties.GetName(w.ShowSkipReminder) == "Show reminder" &&
+                AutomationProperties.GetHelpText(w.ShowSkipReminder).Contains("Hold Shift") &&
                 w.ReapplySecondsLabel is { Text: "Reapply every", Visibility: Visibility.Visible, ActualWidth: > 0 } &&
                 w.Home.ScrollableHeight == 0 && w.Home.ScrollableWidth == 0 &&
                 Right(w.ReapplySecondsLabel) <= Left(w.ReapplySeconds) + 1,
                 $"{name}: the options fit on Home with room for the interval label");
             ComboBox interval = w.ReapplySeconds;
-            string status = state switch { "default" => "", "paused" => "Paused", _ => "Scheduled" };
+            string status = state == "default" ? "" : "Scheduled";
             Check(w.RepeatStatus.Text == status && AutomationProperties.GetItemStatus(interval) == status &&
                 (status == "" ? w.RepeatBadge.Visibility == Visibility.Collapsed :
                     w.RepeatBadge.Visibility == Visibility.Visible &&

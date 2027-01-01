@@ -65,6 +65,10 @@ internal static class RepeatFocusCases
             w.Surface.Measure(new Size(w.Width, w.Height));
             w.Surface.Arrange(new Rect(0, 0, w.Width, w.Height));
             w.Surface.UpdateLayout();
+            if (intel)
+                Check(w.ReapplyOptions.Visibility == Visibility.Visible && w.ReapplyVoltage.Visibility == Visibility.Collapsed &&
+                    w.ReapplyTemperature.Visibility == Visibility.Visible && w.ReapplyTemperatureValue.Text == "84 °C",
+                    "Lunar Lake keeps the approved temperature and omits the unsupported voltage switch");
             if (!editBeforeDispatch && !editDuringDispatch)
             {
                 foreach (var control in new FrameworkElement[] { w.ReapplySwitch,

@@ -145,11 +145,13 @@ internal static class IntelReopenCases
         Check(w.VoltageRow.LinkSwitch.IsChecked == true && ShowsBadge(w.VoltageRow, status) &&
             ShowsBadge(w.ThermalRow, "Verified") && w.ThermalRow.Number.Text == "85" &&
             w.VoltageRow.Number.Text == (ignoreCore ? "0" : "-20"), $"{name}: restore results alongside fresh readbacks");
-        Check(w.ThermalRow.NoteText.Text.Contains("Matches previous request") &&
+        Check(w.ThermalRow.NoteText.Visibility == Visibility.Collapsed &&
+            w.ThermalRow.ResultBadge.ToolTip.ToString()!.Contains("Previous request") &&
             w.VoltageRow.ResultBadge.ToolTip.ToString()!.Contains("Previous request"),
-            $"{name}: distinguish the previous request from a fresh apply");
+            $"{name}: badge details identify the previous request without repeating a verified value");
         if (ignoreCore)
-            Check(w.VoltageRow.NoteText.Text.Contains("−20 mV") && w.VoltageRow.NoteText.Text.Contains("Read back 0 mV"),
+            Check(w.VoltageRow.NoteText.Text.Contains("Previous request") &&
+                w.VoltageRow.NoteText.Text.Contains("Core −20 mV failed. Still at 0 mV. Cache skipped."),
                 "The failed request identifies the attempted offset separately from the live zero");
         w.VoltageRow.Number.SetCurrentValue(TextBox.TextProperty, "-15");
         w.Surface.UpdateLayout();
@@ -165,6 +167,11 @@ internal static class IntelReopenCases
         if (ignoreCore) Check(w.CacheRow.NoteText.Text.Contains("−20 mV"), "Skipped Cache identifies its own target");
 
         w.Navigate("Settings");
+        Check(w.RequestSummary.Text.StartsWith("Previous request") &&
+            w.RequestSummary.Text.Contains(ignoreCore ? "Core failed" : "verified") &&
+            w.DeviceInfo.Visibility == Visibility.Collapsed,
+            "Settings summarizes the previous request and its failures while folded");
+        w.DetailsToggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Draw(w, name + "-details", 980);
         string details = w.DeviceInfo.Text;
         Check(details.Contains("Previous request") && !details.Contains("Last request") &&

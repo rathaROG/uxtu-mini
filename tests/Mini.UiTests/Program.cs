@@ -47,6 +47,7 @@ internal static class Program
         StartupWindows();
         DriverAndAmd();
         DriverNotice();
+        CompactHome();
         AmdTemperatureOnly();
         InterruptedRequests();
         Intel();
@@ -64,6 +65,8 @@ internal static class Program
         Frames();
         Hud();
         ColorVibes();
+        checks += SettingsDesignCases.Run();
+        checks += FieldDesignCases.Run();
         checks += OverlayOrderCases.Run();
         checks += OverlayMasterCases.Run();
         checks += OverlayModeCases.Run();
@@ -370,7 +373,8 @@ internal static class Program
                 Click(w.Gear);
                 await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
                 Check(w.VersionBadge.IsVisible && w.ExitButton.IsVisible && !w.OverlayMaster.IsVisible && w.DeviceDetails.IsVisible &&
-                    w.DeviceInfo.IsVisible && w.RetryCheck.IsVisible, "Settings exposes diagnostics and Exit immediately");
+                    w.DeviceSummary.IsVisible && !w.DeviceInfo.IsVisible && w.DetailsToggle.IsVisible &&
+                    w.RetryCheck.IsVisible, "Settings exposes the device summary and Exit while keeping diagnostics folded");
                 Click(w.ExitButton);
                 Check(exited && prefs.CloseMode == "Tray", "Exit Mini closes the process window even with tray close selected");
             }
@@ -516,7 +520,7 @@ internal static class Program
         if (w.Detail.Visibility == Visibility.Visible && w.SettingsPane.Visibility == Visibility.Visible)
         {
             Check(w.SignIn.GetType() == typeof(ToggleButton) && w.StartTray.GetType() == typeof(ToggleButton) &&
-                w.SignIn.Content is "Start at Windows sign-in" && w.StartTray.Content is "Start in the system tray at sign-in" &&
+                w.SignIn.Content is "Start Mini with Windows" && w.StartTray.Content is "Start in tray at sign-in" &&
                 w.SignIn.Style == w.FindResource("Switch") && w.StartTray.Style == w.SignIn.Style &&
                 w.SignIn.Template.FindName("Rail", w.SignIn) is Border { ActualWidth: > 0 } signInRail &&
                 w.StartTray.Template.FindName("Rail", w.StartTray) is Border { ActualWidth: > 0 } trayRail &&
@@ -524,12 +528,12 @@ internal static class Program
                 Math.Abs(Right(signInRail) - Right(w.CloseChoice)) <= 2 &&
                 Math.Abs(Right(trayRail) - Right(w.CloseChoice)) <= 2,
                 $"{name}: labelled startup switches align with the right edge of the close choice");
-            Check(w.ExitButton.Visibility == Visibility.Visible && Equals(w.ExitButton.ToolTip, "Exit Mini") &&
+            Check(w.ExitButton.Visibility == Visibility.Visible && w.ExitButton.Content is "Exit Mini" &&
                 w.OverlayMaster.Visibility == Visibility.Collapsed &&
                 System.Windows.Automation.AutomationProperties.GetName(w.ExitButton) == "Exit Mini" &&
                 Math.Abs(Middle(w.ExitButton) - Middle(w.DetailTitle)) <= 1 &&
                 Left(w.ExitButton) >= Left(w.DetailTitle) + w.DetailTitle.ActualWidth - 0.5,
-                $"{name}: Settings power button is labelled and aligned with its title");
+                $"{name}: Settings exit action is labelled and aligned with its title");
         }
         if (w.Detail.Visibility == Visibility.Visible && w.EditorHost.Visibility == Visibility.Visible)
         {
@@ -600,12 +604,13 @@ internal static class Program
             }
         }
         if (w.Home.Visibility != Visibility.Visible) return;
-        if (width == 460)
-            Check(w.Footer.IsAncestorOf(w.ResetButton) && w.ResetButton.Content is "Reset" &&
-                w.ResetButton.ActualWidth > 0 && Left(w.ResetButton) >= 0 &&
-                Right(w.ResetButton) <= Left(w.DiscardButton) && Right(w.DiscardButton) <= Left(w.ApplyButton) &&
-                Right(w.ApplyButton) <= width && Math.Abs(Middle(w.ResetButton) - Middle(w.ApplyButton)) <= 1,
-                $"{name}: Reset, Discard and Apply fit in the footer at minimum width");
+        if (width == 460 && w.Footer.Visibility == Visibility.Visible)
+            Check(w.SettingsPane.IsAncestorOf(w.ResetButton) && !w.Footer.IsAncestorOf(w.ResetButton) &&
+                w.ApplyButton.ActualWidth > 0 && Right(w.ApplyButton) <= width &&
+                (w.DiscardButton.Visibility == Visibility.Visible) == w.DiscardButton.IsEnabled &&
+                (!w.DiscardButton.IsEnabled || Right(w.DiscardButton) <= Left(w.ApplyButton) &&
+                    Math.Abs(Middle(w.DiscardButton) - Middle(w.ApplyButton)) <= 1),
+                $"{name}: Apply stays in the compact footer and Discard appears for pending edits");
         FrameworkElement[]? baseline = null;
         foreach (var row in new[] { w.VoltageRow, w.ThermalRow, w.CacheRow })
         {
@@ -645,6 +650,9 @@ internal static class Program
 
     private static string SelectDetails(MainWindow w)
     {
+        if (w.DeviceInfo.Visibility != Visibility.Visible) Click(w.DetailsToggle);
+        w.Surface.UpdateLayout();
+        Check(w.DeviceInfo.Visibility == Visibility.Visible, "Show details reveals the selectable report");
         w.DeviceInfo.SelectAll();
         string selected = w.DeviceInfo.SelectedText;
         w.DeviceInfo.Select(0, 0);
@@ -812,6 +820,83 @@ internal static class Program
     private static string SampleDeviceDetails() =>
         "PawnIO package 2.2.0  ·  BIOS simulated\n" + SystemInfo.FormatSecurityStatus(0, []);
 
+    private static void CompactHome()
+    {
+        Theme.Apply("Dark");
+        var desktop = new RectPx { Top = 0, Bottom = 1020 };
+        Check(MainWindow.FitToWorkArea(desktop, 1.25, 230, 652, 370) == (164, 652) &&
+            MainWindow.FitToWorkArea(desktop, 1.25, 100, 652, 370) == (100, 652),
+            "Expanding only shifts the window if necessary to clear the taskbar");
+        var upper = new RectPx { Top = -1080, Bottom = -60 };
+        Check(MainWindow.FitToWorkArea(upper, 1.5, -525, 752, 370) == (-720, 680) &&
+            MainWindow.FitToWorkArea(upper, 1.5, -800, 522, 370) == (-720, 522),
+            "A scaled display above the primary keeps the title bar and footer reachable");
+        Check(MainWindow.FitToWorkArea(new RectPx { Top = 0, Bottom = 600 }, 2, 20, 522, 370) == (0, 370),
+            "The minimum height takes precedence on exceptionally short work areas");
+        var cpu = new CpuIdentity("GenuineIntel", 6, 94, 3, "Intel Core i7-6700HQ");
+        var adapter = new IntelStub();
+        var w = new MainWindow(new Preferences { Theme = "Dark" }, false, cpu, adapter);
+        try
+        {
+            w.RefreshAsync().GetAwaiter().GetResult();
+            Draw(w, "home-ready-compact", width: 460);
+            Check(w.Width == 460 && w.Height == 522 && w.Home.ScrollableHeight == 0 &&
+                w.Footer.Visibility == Visibility.Visible && w.DiscardButton.Visibility == Visibility.Collapsed &&
+                w.FieldDivider.Visibility == Visibility.Visible, "Linked Intel opens compactly with only Apply in the footer");
+            Check(w.SensorLabel.Text == "Now" && w.Temperature.Text == "62 °C" &&
+                w.LiveTemperature.ToolTip is "Tctl" &&
+                System.Windows.Automation.AutomationProperties.GetName(w.Temperature).Contains("Tctl"),
+                "The simulator's live sensor has a tooltip and accessible source separate from the limit");
+            w.VoltageRow.Number.Text = "-50";
+            w.ThermalRow.Number.Text = "85";
+            Click(w.ApplyButton);
+            Draw(w, "home-applied-compact", width: 460);
+            double footer = w.Footer.TranslatePoint(new Point(), w.Surface).Y;
+            Check(ShowsBadge(w.VoltageRow, "Verified") && ShowsBadge(w.ThermalRow, "Verified") &&
+                w.DiscardButton.Visibility == Visibility.Collapsed, "Applied values do not need Discard");
+            w.ThermalRow.Number.Text = "80";
+            Draw(w, "home-edit-compact", width: 460);
+            Check(w.ThermalRow.CurrentText.Text == "Current limit 85 °C" && ShowsBadge(w.VoltageRow, "Verified") &&
+                w.DiscardButton.Visibility == Visibility.Visible && w.Status.Text == "1 change" &&
+                w.Home.ScrollableHeight == 0 && w.Footer.TranslatePoint(new Point(), w.Surface).Y == footer,
+                "A pending limit keeps the voltage badge and stable footer");
+            w.ThermalRow.Number.Text = "120";
+            Check(w.DiscardButton.IsEnabled && !w.ApplyButton.IsEnabled && w.Status.Text == "Check your values",
+                "Invalid edits can still be discarded");
+            Click(w.DiscardButton);
+            Check(w.ThermalRow.Number.Text == "85" && w.DiscardButton.Visibility == Visibility.Collapsed &&
+                ShowsBadge(w.ThermalRow, "Verified") && adapter.Count == 1, "Discard restores the applied limit locally");
+            w.VoltageRow.LinkSwitch.IsChecked = false;
+            Draw(w, "home-split-compact", width: 460);
+            Check(w.Height > 522 && w.Home.ScrollableHeight == 0 && w.CachePanel.Visibility == Visibility.Visible,
+                "Unlinking makes room for Cache");
+            w.VoltageRow.LinkSwitch.IsChecked = true;
+            Check(w.Height == 522, "Relinking recovers the compact size");
+            w.Navigate("Settings");
+            Check(w.Height > 522 && w.Footer.Visibility == Visibility.Collapsed, "Settings uses the full height");
+            w.Height = 485;
+            w.Navigate(null);
+            w.VoltageRow.LinkSwitch.IsChecked = false;
+            w.Navigate("Game overlay");
+            w.Navigate(null);
+            Check(w.Height == 485 && w.Footer.Visibility == Visibility.Visible && adapter.Count == 1,
+                "Switching pages or splitting leaves a user-sized window alone");
+        }
+        finally { w.Close(); }
+
+        const string reason = "This CPU has no supported tuning controls.";
+        var monitor = new MainWindow(new Preferences(), false, cpu, new MonitorOnly(reason));
+        try
+        {
+            monitor.RefreshAsync().GetAwaiter().GetResult();
+            Draw(monitor, "monitoring-only-compact", width: 460);
+            Check(monitor.DriverAdvice.Text == reason && monitor.DriverLink.Visibility == Visibility.Collapsed &&
+                monitor.DriverHeading.Text == "CPU controls unavailable" && monitor.EditPanel.Visibility == Visibility.Collapsed &&
+                monitor.Home.ScrollableHeight == 0, "One explanation for an unsupported CPU with a working driver");
+        }
+        finally { monitor.Close(); }
+    }
+
     private static void DriverNotice()
     {
         Theme.Apply("Dark", "Ice Cool");
@@ -826,25 +911,34 @@ internal static class Program
                 state = driver;
                 window.RefreshAsync().GetAwaiter().GetResult();
                 // Simulate unavailable Intel telemetry instead of the default AMD sample.
-                window.SensorLabel.Text = "CPU";
                 window.Temperature.Text = "—";
                 foreach (int width in new[] { 576, 460 })
                 {
                     var name = driver == DriverState.Inactive ? "pawnio-inactive" : "pawnio-missing";
                     Draw(window, width == 460 ? name + "-compact" : name, width: width);
+                    Check(window.MonitoringBar.Visibility == Visibility.Visible &&
+                        window.EditPanel.Visibility == Visibility.Collapsed && window.Footer.Visibility == Visibility.Collapsed &&
+                        window.ReapplyPanel.Visibility == Visibility.Collapsed && window.Home.ScrollableHeight == 0,
+                        $"{name} at {width}: No empty controls, sign-in choices or footer");
                     var panel = window.DriverPanel;
                     var button = window.DriverRecheck;
                     var corner = button.TranslatePoint(new Point(), panel);
                     double inset = panel.Padding.Right + panel.BorderThickness.Right;
                     Check(button.ActualWidth > 0 && Math.Abs(corner.X + button.ActualWidth + inset - panel.ActualWidth) <= 1 &&
-                        Math.Abs(corner.Y + button.ActualHeight / 2 - panel.ActualHeight / 2) <= 1,
-                        $"{name} at {width}: Check again is right aligned and vertically centered");
-                    foreach (var item in new FrameworkElement[] { window.DriverHeading, window.DriverAdvice, window.DriverLink })
+                        window.DriverLink.TranslatePoint(new Point(window.DriverLink.ActualWidth, 0), panel).X <= corner.X - 10,
+                        $"{name} at {width}: Check again is right aligned beside the driver link");
+                    foreach (var item in new FrameworkElement[] { window.DriverHeading, window.DriverAdvice })
                         if (item.Visibility == Visibility.Visible)
-                            Check(item.TranslatePoint(new Point(item.ActualWidth, 0), panel).X <= corner.X - 10,
-                                $"{name} at {width}: the notice and link stay clear of Check again");
+                            Check(item.TranslatePoint(new Point(0, item.ActualHeight), panel).Y <= corner.Y,
+                                $"{name} at {width}: advice stays above recovery actions");
                 }
             }
+            Click(window.MonitoringOverlay);
+            Check(window.EditorHost.Visibility == Visibility.Visible && window.OverlayMaster.IsChecked == false,
+                "Monitoring only opens the overlay editor without enabling it");
+            window.Navigate(null);
+            Check(window.Footer.Visibility == Visibility.Collapsed && window.Height == window.MinHeight,
+                "Returning from the overlay restores compact driver recovery");
         }
         finally { window.Close(); Theme.Apply("Dark"); }
     }
@@ -975,7 +1069,7 @@ internal static class Program
             "Both unverified results fit at the minimum width and default height");
         Check(calls.Count == 3 && calls[0].Argument == 85 && calls[1].Argument == 85, "Both AMD temperature commands first");
         Check(ShowsBadge(w.VoltageRow, "Accepted") && ShowsBadge(w.ThermalRow, "Accepted") &&
-            w.VoltageRow.NoteText.Text.Contains("unverified") && w.ThermalRow.NoteText.Text.Contains("unverified"),
+            w.VoltageRow.NoteText.Text.Contains("Unverified") && w.ThermalRow.NoteText.Text.Contains("Unverified"),
             "Both AMD controls show firmware acceptance without claiming verification");
         Check(!w.ApplyButton.IsEnabled && w.ResetButton.IsEnabled, "AMD saved targets enable Reset");
         Check(w.VoltageRow.Number.Text == "-12" &&
@@ -1104,6 +1198,12 @@ internal static class Program
             Check(ShowsBadge(w.VoltageRow, "Skipped") && ShowsBadge(w.ThermalRow, reply == 0 ? "Unknown" : "Failed") &&
                 w.ThermalRow.NoteText.Text.Contains("part", StringComparison.OrdinalIgnoreCase),
                 "A partial AMD temperature request identifies the failed or unknown step and skipped voltage");
+            if (reply == 0)
+                Check(w.DriverAdvice.Visibility == Visibility.Visible && w.DriverAdvice.Text.Contains("Restart Windows") &&
+                    !w.ThermalRow.NoteText.Text.Contains("Restart Windows") &&
+                    !w.VoltageRow.NoteText.Text.Contains("Restart Windows") &&
+                    w.ThermalRow.NoteText.Text.Contains("Invalid firmware response"),
+                    "Explain the restart once while retaining the specific AMD firmware failure");
             w.RefreshAsync().GetAwaiter().GetResult();
             Check((w.ThermalRow.ValuePanel.Visibility == Visibility.Visible) == (reply != 0), "Recheck keeps unknown write blocked");
             if (reply != 0) Check(w.ThermalRow.NoteText.Text.Contains("part", StringComparison.OrdinalIgnoreCase) &&
@@ -1215,7 +1315,7 @@ internal static class Program
             ShowsBadge(w.ThermalRow, "Verified") && ShowsBadge(w.VoltageRow, "Failed") &&
             note.Contains("Cache skipped", StringComparison.OrdinalIgnoreCase),
             "Ignored Core stops linked Cache without retrying");
-        Check(note.Contains("−20 mV") && note.Contains("Read back 0 mV") &&
+        Check(note.Contains("−20 mV") && note.Contains("Still at 0 mV") &&
             !note.Contains("locked", StringComparison.OrdinalIgnoreCase),
             "Voltage failure reports the actual offset without assuming a lock");
         Check(journal.SavedFor(cpu) == new TuneRequest(85) && w.ThermalRow.Number.Text == "85" &&
@@ -1287,7 +1387,7 @@ internal static class Program
             w.ApplyButton.IsEnabled && w.Status.Text.Contains("95 °C"),
             "A failed voltage request leaves an explicit temperature-only action for the saved 80 °C");
         Check(!w.ReapplyTemperature.IsEnabled && !w.ReapplyVoltage.IsEnabled &&
-            w.ReapplyHelp.Text.Contains("Apply 80 °C"), "Home points to manual temperature verification");
+            w.ReapplyHelp.Text.Contains("Confirm the saved limit"), "Home points to manual temperature verification");
         w.Navigate("Settings");
         Draw(w, "gs65-queries-compact", width: 460);
         string diagnostic = SelectDetails(w);
@@ -1371,8 +1471,8 @@ internal static class Program
             if (intel)
             {
                 Draw(w, "linked-success", width: 460);
-                Check(w.VoltageRow.NoteText.Text == "Read back −10 mV · Applied" &&
-                    w.ThermalRow.NoteText.Text == "Read back 82 °C · Applied" &&
+                Check(w.VoltageRow.NoteText.Visibility == Visibility.Collapsed &&
+                    w.ThermalRow.NoteText.Visibility == Visibility.Collapsed &&
                     w.VoltageRow.ResultBadge.ToolTip.ToString()!.Contains("Cache"),
                     "Confirmed values are not repeated in notes and linked details cover both domains");
                 Check(w.VoltageRow.LinkSwitch.IsChecked == true && w.CachePanel.Visibility == Visibility.Collapsed &&
@@ -1656,6 +1756,9 @@ internal static class Program
 
         var w = Open(false);
         Draw(w, "lunar-lake", width: 460);
+        Check(w.VoltageRow.Visibility == Visibility.Collapsed && w.FieldDivider.Visibility == Visibility.Collapsed &&
+            w.UnavailableNote.Visibility == Visibility.Visible && w.UnavailableNote.Text.Contains("Lunar Lake"),
+            "Lunar Lake gives one reason for unavailable voltage under the temperature control");
         var voltage = (DraftField)w.VoltageRow.DataContext;
         Check(w.VoltageRow.ValuePanel.Visibility == Visibility.Collapsed && voltage.Saved == null &&
             !string.IsNullOrWhiteSpace(voltage.Note) && w.VoltageRow.LinkSwitch.Visibility == Visibility.Collapsed &&
@@ -1678,10 +1781,14 @@ internal static class Program
             "Apply and remember only the verified thermal target");
         EnableReapply(w);
         Check(w.ReapplyTemperature.IsEnabled && !w.ReapplyVoltage.IsEnabled &&
-            w.ReapplyVoltage.IsChecked == false && !w.ReapplyVoltage.Content.ToString()!.Contains("mV"),
+            w.ReapplyVoltage.IsChecked == false && w.ReapplyVoltageValue.Text == "" &&
+            w.ReapplyVoltage.Visibility == Visibility.Collapsed,
             "Only temperature is offered for sign-in despite stale saved offsets");
         Set(w.ReapplyTemperature, true);
         Draw(w, "lunar-lake-signin");
+        Draw(w, "lunar-lake-signin-compact", width: 460);
+        Check(w.Height == 522 && w.Home.ScrollableHeight == 0 && w.ReapplyVoltage.Visibility == Visibility.Collapsed,
+            "Temperature-only Home fits the expanded sign-in options at the default size");
         Check(journal.ApprovedFor(cpu)?.Targets == new TuneRequest(80) && writes.Count == 1,
             "Temperature opt-in does not send anything");
         w.Close();
@@ -1743,7 +1850,7 @@ internal static class Program
         Check(link.Visibility == Visibility.Visible && link.IsChecked == true &&
             w.CachePanel.Visibility == Visibility.Collapsed && !w.ApplyButton.IsEnabled, "Linked Intel default");
         link.IsChecked = false;
-        Check(w.CachePanel.Visibility == Visibility.Visible && w.VoltageRow.Label.Text == "Core voltage" &&
+        Check(w.CachePanel.Visibility == Visibility.Visible && w.VoltageRow.Label.Text == "Core offset" &&
             !w.ApplyButton.IsEnabled && fake.Count == 0, "Switch exposes both fields without selecting either");
         link.IsChecked = true;
         Check(w.CachePanel.Visibility == Visibility.Collapsed && !w.ApplyButton.IsEnabled && fake.Count == 0,
@@ -1860,7 +1967,7 @@ internal static class Program
         EnableReapply(w);
         Draw(w, "readback-intel", 870, 460);
         Check(w.ReapplyVoltage.IsEnabled && w.ReapplyVoltage.IsChecked == false &&
-            w.ReapplyVoltage.Content.ToString() == "CPU voltage   ·   Core −80 mV  ·  Cache −60 mV" &&
+            w.ReapplyVoltageValue.Text == "Core −80 mV  ·  Cache −60 mV" &&
             w.ReapplyHelp.Text.Contains("read from") && !w.ApplyButton.IsEnabled, "Live pair offered without pending edits");
         Set(w.ReapplyTemperature, false);
         Check(journal.ApprovedFor(cpu) == null, "A retained approval can be turned off after an upgrade");
@@ -1870,7 +1977,7 @@ internal static class Program
         cacheSteps = -70;
         Set(w.ReapplyVoltage, true);
         Check(journal.ApprovedFor(cpu)?.Targets == new TuneRequest(82) && w.ReapplyVoltage.IsChecked == false &&
-            w.ReapplyStatus.Text.Contains("changed") && w.ReapplyVoltage.Content.ToString()!.Contains("−68 mV"),
+            w.ReapplyStatus.Text.Contains("changed") && w.ReapplyVoltageValue.Text.Contains("−68 mV"),
             "A changed offset refreshes the UI and retains temperature approval");
         cacheSteps = -61;
         w.RefreshAsync().GetAwaiter().GetResult();
@@ -2163,7 +2270,7 @@ internal static class Program
         w.Navigate("Settings");
         Check(w.ColorChoice.SelectedItem?.ToString() == "Ice Cool" &&
             w.ColorChoice.Items.Cast<Theme.Vibe>().Select(v => v.Name).SequenceEqual(["Mint Aura", "Ice Cool", "Frost Nova"]),
-            "Color vibe dropdown restores the saved selection");
+            "Accent color dropdown restores the saved selection");
 
         var hud = new OverlayHud();
         hud.Update(new OverlayOptions { Readings = Metric.Fps | Metric.GpuGraph }, SensorData.Demo, null, null);

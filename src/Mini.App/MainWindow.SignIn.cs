@@ -155,6 +155,34 @@ public partial class MainWindow
     private bool CanStartReapply(TuneRequest targets) =>
         signInServices != null && !DiscardButton.IsEnabled && targets != new TuneRequest();
 
+    private string OffsetSummary(TuneRequest targets)
+    {
+        if (targets.Core is int core)
+        {
+            if (!intel) return $"{DraftField.Format(core)} steps";
+            if (targets.Cache == core && draft?.Split == false) return $"{DraftField.Format(core)} mV";
+        }
+        // A single domain or a split pair must remain explicit, even when
+        // the user has since changed Link cache in the editor.
+        return SignInPlan.Describe(targets with { Temperature = null }, intel);
+    }
+
+    private string PausedSummary(TuneRequest selected)
+    {
+        var parts = new List<string>();
+        if (selected.Core != null || selected.Cache != null) parts.Add(OffsetSummary(selected));
+        if (selected.Temperature is int temperature) parts.Add($"{temperature} °C");
+        parts.Add(prefs.ReapplySeconds > 0 ? $"Every {prefs.ReapplySeconds} seconds" : "Once");
+        return string.Join("  ·  ", parts);
+    }
+
+    private void ReapplySaveError(string message)
+    {
+        ReapplyStatus.Text = message;
+        ReapplyStatus.Visibility = ReapplyPanel.Visibility = Visibility.Visible;
+        RefreshWindowHeight();
+    }
+
     private void ShowReapply()
     {
         if (!ready) return;
@@ -167,6 +195,15 @@ public partial class MainWindow
         bool unlocked = (!busy || checkingRepeat) && !suspended && !checkingStartup && !updatingReapply;
         bool canEnable = StartupReady && !DiscardButton.IsEnabled;
         bool enabled = active != null || choosingReapply;
+        // Keep consent visible and removable if the driver or a capability
+        // disappears. Only PausedTargets can be restored by the master switch.
+        var paused = enabled ? null : PausedTargets ?? (controlsUnavailable ? pausedReapply : null);
+        ReapplyOptions.Visibility = ShowIf(enabled);
+        ReapplyHeader.MinHeight = enabled ? 39 : 53;
+        ReapplySummary.Text = paused == null ? "" : PausedSummary(paused);
+        ReapplySummary.Visibility = ShowIf(paused != null);
+        ReapplyTemperature.Visibility = ShowIf(thermal || capabilities?.Temperature.Available == true);
+        ReapplyVoltage.Visibility = ShowIf(voltage || capabilities?.Core.Available == true || capabilities?.Cache.Available == true);
         // Keep the user's click visible until the journal confirms or rejects it.
         if (!updatingReapply && pendingReapplyChange == null)
         {
@@ -183,27 +220,29 @@ public partial class MainWindow
         ReapplyInterval.IsEnabled = ShowSkipReminder.IsEnabled = unlocked && enabled;
         ReapplySecondsLabel.Opacity = ReapplySeconds.Opacity = ReapplyInterval.IsEnabled ? 1 : .5;
         DescribeRepeat();
-        ReapplyTemperature.Content = "Max CPU temperature" + (targets.Temperature is int t ? $"   ·   {t} °C" : "");
-        var offsets = SignInPlan.Describe(targets with { Temperature = null }, intel);
-        ReapplyVoltage.Content = "CPU voltage" + (offsets.Length > 0 ? "   ·   " + offsets : "");
+        ReapplyTemperatureValue.Text = targets.Temperature is int t ? $"{t} °C" : "";
+        ReapplyVoltageLabel.Text = intel ? "Voltage offset" : "Curve Optimizer";
+        ReapplyVoltageValue.Text = OffsetSummary(targets);
         ReapplyHelp.Text = controlsUnavailable ? "No tuning controls are currently available." :
             checkingStartup ? "Checking Windows sign-in…" :
-            DiscardButton.IsEnabled ? "Apply or discard your pending edits first." :
+            DiscardButton.IsEnabled ? "Apply or discard your changes first." :
             !StartupReady && enabled ? "Check Windows sign-in in Settings." :
-            !StartupReady && available ? "Turning this on also starts Mini at Windows sign-in." :
+            !StartupReady && available ? "Turning this on also starts Mini with Windows." :
+            paused != null ? "" :
             legacyVoltageReview ? "Apply voltage manually once after the upgrade to make it available here." :
             voltageNeedsReview ? "The last shutdown could not be verified. Apply voltage manually before enabling it here." :
-            targets.Temperature == null && SavedLimitAction is int limit ?
-                $"Choose Apply {limit} °C above before enabling temperature here." :
+            targets.Temperature == null && SavedLimitAction != null ? "Confirm the saved limit to use it at sign-in." :
             eligible.Inexact ? "Mini can’t reproduce the current voltage exactly. Apply a supported offset first." :
             eligible.FromReadback ? "Voltage is read from the CPU. Select it only if you’ve tested these offsets." :
             !available ? "Apply your values manually before selecting them here." :
             choosingReapply && active == null ? "Mini will start with Windows. Select only values you’ve tested for stability." :
-            PausedTargets != null ? "Turn this back on to use the selected values at your next sign-in." :
             enabled && !voltage && ReapplyVoltage.IsEnabled ? "Select voltage only after testing its stability." : "";
         ReapplyHelp.Visibility = ShowIf(ReapplyHelp.Text.Length > 0);
+        System.Windows.Automation.AutomationProperties.SetHelpText(ReapplySwitch,
+            string.Join(" ", new[] { ReapplySummary.Text, ReapplyHelp.Text }.Where(text => text.Length > 0)));
         ReapplyStatus.Visibility = Visibility.Collapsed;
         SignIn.IsEnabled = unlocked && pendingReapplyChange == null && (simulated || schedulerAvailable);
+        RefreshWindowHeight();
     }
 
     private bool schedulerAvailable;
@@ -315,8 +354,7 @@ public partial class MainWindow
             if (failure != null && !Stopping)
             {
                 if ((refreshOnFailure || recheckPending) && !DiscardButton.IsEnabled) await RefreshAsync();
-                ReapplyStatus.Text = failure;
-                ReapplyStatus.Visibility = Visibility.Visible;
+                ReapplySaveError(failure);
             }
         }
     }

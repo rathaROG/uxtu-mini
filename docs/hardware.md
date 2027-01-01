@@ -2,7 +2,7 @@
 
 Mini checks CPU voltage and maximum temperature independently. A laptop may offer temperature control while voltage is unavailable. The overlay can still display available sensors when both tuning controls are unavailable.
 
-**Settings → Device details** shows the CPU family and model in hexadecimal. For example, `Family 6h · Model BDh` corresponds to `06_BD` in the [offline catalog](hardware-results.md). On AMD, match the full Ryzen product name as well. The ranges below describe what Mini can request. The manufacturer may impose tighter limits, and no setting is guaranteed stable.
+**Settings → Device → Show details** shows the CPU family and model in hexadecimal. For example, `Family 6h · Model BDh` corresponds to `06_BD` in the [offline catalog](hardware-results.md). On AMD, match the full Ryzen product name as well. The ranges below describe what Mini can request. The manufacturer may impose tighter limits, and no setting is guaranteed stable.
 
 | Platform | Temperature target | Voltage control | How Mini checks a request |
 | --- | --- | --- | --- |
@@ -50,7 +50,7 @@ Mini preserves the time window and unrelated bits, checks for changes before dis
 
 The [register code](../src/Mini.Core/Intel/IntelRegisters.cs) sends queries through MSR `0x150` using command `0x10`. Command `0x11` requests a change. Core uses domain 0 and Cache uses domain 2. Temperature-only models never use this mailbox. Mini compares the exact signed 11-bit offset in bits 31–21 of the reply. Two offsets can round to the same whole mV while differing by one hardware step.
 
-In **Device details**, **Latest Intel check** shows two 64-bit mailbox values from the latest probe. The first is the mailbox state before the query and may belong to another operation. The second is the reply. **Last request** can show three 32-bit values for a voltage operation, labeled **before**, **requested** and **read back**. A zero offset in a reply cannot establish what the BIOS configured or why a request failed.
+Under **Show details**, **Latest Intel check** shows two 64-bit mailbox values from the latest probe. The first is the mailbox state before the query and may belong to another operation. The second is the reply. **Last request** can show three 32-bit values for a voltage operation, labeled **before**, **requested** and **read back**. A zero offset in a reply cannot establish what the BIOS configured or why a request failed.
 
 When [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/blob/v0.9.6/LibreHardwareMonitorLib/Hardware/Cpu/IntelCpu.cs#L204-L223) has no temperature for a temperature-only model, Mini checks CPUID leaf 6 EAX bit 6. If available, it reads [package thermal status](https://cdrdv2-public.intel.com/929363/335592-093-sdm-vol-4.pdf#page=34) via [PawnIO IntelMSR](https://github.com/namazso/PawnIO.Modules/blob/40a95f0c812b09f78e05b2d5aa4614cbcef67b0a/IntelMSR.p#L71-L102). The sensor subtracts the distance reported by `0x1B1` from the factory reference. A locked target can still have a temperature reading. Empty or implausible replies yield a dash.
 

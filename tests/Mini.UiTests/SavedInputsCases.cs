@@ -71,7 +71,7 @@ internal static class SavedInputsCases
             var warm = new Draft(amdCaps, false, journal.LastFor(amd), journal.SavedFor(amd));
             CheckUnchecked(warm, "same-boot history does not select controls");
             Check(warm.Thermal.Note?.Contains("Last sent 85 °C") == true &&
-                warm.Voltage.Note?.Contains("unverified") == true, "same-boot AMD history is unverified");
+                warm.Voltage.Note?.Contains("Unverified") == true, "same-boot AMD history is unverified");
             var other = Reopen("different-user");
             Check(other.SavedFor(amd) is null && other.LastFor(amd) is null &&
                 journal.LastFor(intel) is null && journal.SavedFor(amd with { Stepping = 1 }) is null,
@@ -134,9 +134,9 @@ internal static class SavedInputsCases
             CheckUnchecked(draft, "Intel saved inputs never select themselves");
             Check(draft.Split && draft.Voltage.Text == "-40" && draft.Cache.Text == "-25",
                 "different remembered offsets split even when live values match");
-            Check(draft.Voltage.Range.Current == -10 && draft.Voltage.Note?.Contains("Read back") == true &&
+            Check(draft.Voltage.Range.Current == -10 && draft.Voltage.CurrentText == "Current −10 mV" &&
                 draft.Voltage.Note?.Contains("Saved") == true && draft.Thermal.Text == "80" &&
-                draft.Thermal.Note?.Contains("90 °C") == true, "Intel readback and saved targets remain distinct");
+                draft.Thermal.CurrentText == "Current limit 90 °C", "Intel readback and saved targets remain distinct");
             draft.Cache.Text = "-17";
             Check(draft.Build() == new TuneRequest(Cache: -17), "changing only cache does not include core");
             draft.Cache.Text = "-25";

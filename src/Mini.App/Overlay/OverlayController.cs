@@ -36,7 +36,8 @@ public sealed class OverlayController : IDisposable
     internal OverlayOptions DisplayOptions => _compactView ?? Options;
     internal bool IsSample { get; private set; }
     internal Metric LiveReadings => IsVisible && !IsSample ? DisplayOptions.Readings : Metric.None;
-    public string TemperatureText { get; private set; } = "CPU  ·  —";
+    public string TemperatureLabel { get; private set; } = "CPU";
+    public string TemperatureText { get; private set; } = "—";
     public string? Error { get; private set; }
     public event Action? Changed;
     public event Action? SettingsChanged;
@@ -212,10 +213,12 @@ public sealed class OverlayController : IDisposable
         SensorData sensors = _simulation ? SensorData.Demo : _sensors!.Latest;
         string? error = !Options.Enabled ? null :
             _shortcutError ?? (needsFrames ? _frames?.Error : null) ?? _sensors?.Error;
-        string temperature = sensors[Metric.CpuTemperature] is double t ? $"{sensors.CpuLabel}  ·  {t:0} °C" : "CPU  ·  —";
-        if (Error != error || TemperatureText != temperature)
+        var (label, temperature) = sensors[Metric.CpuTemperature] is double t
+            ? (sensors.CpuLabel, $"{t:0} °C") : ("CPU", "—");
+        if (Error != error || TemperatureLabel != label || TemperatureText != temperature)
         {
             Error = error;
+            TemperatureLabel = label;
             TemperatureText = temperature;
             Changed?.Invoke();
         }

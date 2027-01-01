@@ -8,6 +8,7 @@ using System.Windows.Documents;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Shapes;
+using UxtuMini.Platform;
 
 namespace UxtuMini.Overlay;
 
@@ -365,8 +366,7 @@ internal sealed class OverlayHud : Window
     internal void Place(IntPtr foreground, long? now = null)
     {
         if (_handle == IntPtr.Zero || _options == null) return;
-        var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
-        if (!GetMonitorInfo(MonitorFromWindow(foreground, 1), ref info)) return;
+        if (!MonitorBounds.TryGet(foreground, out var info)) return;
         var area = PlacementArea(info.Monitor, info.Work, ForegroundClient(foreground));
         FitToDisplay(info.Monitor.Right - info.Monitor.Left, area.Right - area.Left, area.Bottom - area.Top,
             VisualTreeHelper.GetDpi(this));
@@ -472,12 +472,8 @@ internal sealed class OverlayHud : Window
         }
     }
 
-    [StructLayout(LayoutKind.Sequential)] internal struct RectPx { public int Left, Top, Right, Bottom; }
-    [StructLayout(LayoutKind.Sequential)] private struct MonitorInfo { public int Size; public RectPx Monitor, Work; public uint Flags; }
     [DllImport("user32.dll")] private static extern int GetWindowLong(IntPtr hwnd, int index);
     [DllImport("user32.dll")] private static extern int SetWindowLong(IntPtr hwnd, int index, int value);
-    [DllImport("user32.dll")] private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint flags);
-    [DllImport("user32.dll")] private static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
     [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hwnd, out RectPx rect);
     [DllImport("user32.dll")] private static extern IntPtr GetShellWindow();
     [DllImport("user32.dll")] private static extern IntPtr GetDesktopWindow();

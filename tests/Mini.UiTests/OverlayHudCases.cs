@@ -4,7 +4,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Shapes;
 using UxtuMini.Overlay;
-using RectPx = UxtuMini.Overlay.OverlayHud.RectPx;
+using UxtuMini.Platform;
 
 internal static class OverlayHudCases
 {

@@ -4,7 +4,7 @@ See the [user guide](../README.md#game-overlay) for defaults, slider ranges and 
 
 ## Follow an edit
 
-[MainWindow](../src/Mini.App/MainWindow.xaml.cs) owns an [OverlayController](../src/Mini.App/Overlay/OverlayController.cs) for the lifetime of the app. It creates the [editor](../src/Mini.App/Overlay/OverlayEditor.xaml) once. Navigating away or closing to the tray leaves the controller running.
+[MainWindow](../src/Mini.App/MainWindow.xaml.cs) owns an [OverlayController](../src/Mini.App/Overlay/OverlayController.cs) for the lifetime of the app. It creates the [editor](../src/Mini.App/Overlay/OverlayEditor.xaml) once. Both the title bar and the **Monitoring only** link open the same editor without changing overlay visibility. Navigating away or closing to the tray leaves the controller running.
 
 1. The [editor handlers](../src/Mini.App/Overlay/OverlayEditor.xaml.cs) update an immutable [OverlayOptions](../src/Mini.App/Overlay/OverlayOptions.cs) record. `SetOptions` normalizes it and ignores identical values. `SettingsChanged` synchronizes the editor and saves [preferences](../src/Mini.App/Platform/Storage.cs). `Changed` refreshes live state such as visibility, errors and the CPU temperature on the main page.
 2. Keep the numeric `Corner` values and `Metric` bit assignments stable. Existing JSON stores those numbers. **Bottom center** is `5` even though the editor places it between the two bottom corners. An explicit `OpacityPercent` survives an upgrade, including the former 50% default. Missing values use 70%. Normalization clamps values, removes unknown reading bits, restores the compact set for an empty selection and resets an invalid or duplicate shortcut pair to the defaults.
@@ -23,7 +23,7 @@ See the [user guide](../README.md#game-overlay) for defaults, slider ranges and 
 
 The editor reports visibility changes and the controller checks activation and the foreground window handle. Entering or leaving sample mode forces a redraw even with a long refresh interval. The HUD rebuilds its strip and graphs on each transition. Sample values use `SensorData.Demo` and example frame timings. They never feed Home, frame history or saved preferences. The **SAMPLE** label is part of the strip even for a names-only selection.
 
-`LiveReadings` drives monitoring from the effective view. The controller requests frames only when the HUD is showing live data and at least one frame metric is selected. The main window still requests CPU temperature while visible. With both hidden, the controller stops its timer and releases sensor demand. Minimizing the main window alone never minimizes the HUD.
+`LiveReadings` drives monitoring from the effective view. The controller requests frames only when the HUD is showing live data and at least one frame metric is selected. The main window still requests CPU temperature while visible. Home shows this live reading beside **Now** and keeps the sensor source in the tooltip and accessible name. The editor’s sample readings never replace it. With both hidden, the controller stops its timer and releases sensor demand. Minimizing the main window alone never minimizes the HUD.
 
 ## Where the numbers come from
 

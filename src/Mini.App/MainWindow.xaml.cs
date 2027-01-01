@@ -93,9 +93,14 @@ public partial class MainWindow : Window
         {
             MaxButton.Content = WindowState == WindowState.Maximized ? "\uE923" : "\uE922";
             if (WindowState == WindowState.Minimized && TrayAvailable) Hide();
+            if (WindowState == WindowState.Normal && IsVisible) RefreshWindowHeight(enteringScreen: true);
             overlay.SetMainVisible(IsVisible && WindowState != WindowState.Minimized);
         };
-        IsVisibleChanged += (_, _) => overlay.SetMainVisible(IsVisible && WindowState != WindowState.Minimized);
+        IsVisibleChanged += (_, _) =>
+        {
+            if (IsVisible) RefreshWindowHeight(enteringScreen: true);
+            overlay.SetMainVisible(IsVisible && WindowState != WindowState.Minimized);
+        };
         Closing += HandleClose;
         Closed += (_, _) =>
         {
@@ -206,17 +211,28 @@ public partial class MainWindow : Window
 
     private bool controlsUnavailable, readingDeviceDetails;
     private string mailboxDetails = "";
-    private string systemDetails = "Checking system details…";
+    private const string CheckingSystemDetails = "Checking system details…";
+    private string systemDetails = CheckingSystemDetails;
 
     private void ShowDeviceDetails()
     {
+        CopyDetailsButton.IsEnabled = systemDetails != CheckingSystemDetails;
         string identity = $"{cpu.Name} · Family {cpu.Family:X}h · Model {cpu.Model:X2}h";
         string text = identity + "\n" + systemDetails;
-        if (signInServices != null && SignInEvidence.LastReadFailure is string issue) text += "\n" + issue;
+        if (currentDriver is not (null or DriverState.Ready)) text += "\n" + DriverStatus.Text;
+        if (currentDriver == DriverState.Ready && controlsUnavailable && DriverAdvice.Text.Length > 0)
+            text += "\n" + DriverAdvice.Text;
+        string? issue = signInServices == null ? null : SignInEvidence.LastReadFailure;
+        if (issue != null) text += "\n" + issue;
         if (mailboxDetails.Length > 0) text += "\n\n" + mailboxDetails;
         if (report != null) text += "\n\n" + report.FormatRequestDetails();
         else if (previousRequest != null) text += "\n\n" + previousRequest.FormatRequestDetails();
-        if (DeviceInfo.Text != text) DeviceInfo.Text = text;
+        if (DeviceInfo.Text != text)
+        {
+            DeviceInfo.Text = text;
+            CopyFeedback.Text = "";
+        }
+        ShowDeviceSummary(issue);
     }
 
     private async Task LoadDeviceDetailsAsync()
@@ -365,13 +381,8 @@ public partial class MainWindow : Window
         }
         if (closed) return;
         overlay.SetPackageTemperature(packageTemperature);
-        DriverHeading.Text = DriverStatus.Text = state.Describe();
-        DriverPanel.Visibility = ShowIf(state != DriverState.Ready);
-        DriverLink.Visibility = ShowIf(state is DriverState.Missing or DriverState.Inactive);
-        DriverAdvice.Visibility = MissingDriver.Visibility = ShowIf(state == DriverState.Missing);
-        controlsUnavailable = state != DriverState.Ready || (!caps.Core.Available && !caps.Cache.Available && !caps.Temperature.Available);
-        RetryCheck.Visibility = ShowIf(state != DriverState.Missing);
-        // The driver banner explains both disabled rows once.
+        ShowAvailability(state, caps);
+        // The recovery panel explains the driver gate once.
         if (state != DriverState.Ready) caps = new MonitorOnly("").Probe();
         capabilities = caps;
         resetToken = resetCandidate;
@@ -434,12 +445,14 @@ public partial class MainWindow : Window
         if (draft != null)
             foreach (var old in new[] { draft.Voltage, draft.Thermal, draft.Cache }) old.PropertyChanged -= Edited;
         draft = next;
+        // The recovery panel already lists the reasons for disabled controls.
+        // Keep any field-specific outcome, including partial AMD acceptance.
+        if (controlsUnavailable && DriverAdvice.Visibility == Visibility.Visible)
+            next.Voltage.UnavailableExplained = next.Thermal.UnavailableExplained = true;
         VoltageRow.DataContext = next.Voltage;
-        VoltageRow.Label.Text = "CPU voltage";
-        VoltageRow.Method.Text = cpu.Vendor == "AuthenticAMD" ? "    Curve Optimizer" : "";
         CacheRow.DataContext = next.Cache;
-        CacheRow.Label.Text = "Cache voltage";
         ThermalRow.DataContext = next.Thermal;
+        ShowFields(next);
         DisplayMode();
         foreach (var field in new[] { next.Voltage, next.Thermal, next.Cache }) field.PropertyChanged += Edited;
     }
@@ -448,9 +461,6 @@ public partial class MainWindow : Window
     {
         if (draft == null) return;
         CachePanel.Visibility = ShowIf(draft.Split);
-        bool singleDomain = intel && !draft.CanLink && draft.Voltage.Range.Available;
-        VoltageRow.Label.Text = draft.CacheOnly ? "Cache voltage" :
-            draft.Split || singleDomain ? "Core voltage" : "CPU voltage";
         VoltageRow.ModeLabel.Text = draft.CanLink ? "Link cache" : "All cores";
         VoltageRow.ModeLabel.Visibility = ShowIf(draft.CanLink ||
             cpu.Vendor == "AuthenticAMD" && draft.Voltage.Range.Available);
@@ -507,11 +517,12 @@ public partial class MainWindow : Window
         ApplyButton.ToolTip = saved == null ? null : SignInPlan.Describe(saved, intel);
         ApplyButton.IsEnabled = active && (saved != null || draft.Count > 0 && draft.IsValid);
         DiscardButton.IsEnabled = active && draft.Count > 0;
+        DiscardButton.Visibility = ShowIf(draft.Count > 0);
         ShowReapply();
         if (!active) return;
         bool any = draft.Voltage.Range.Available || draft.Thermal.Range.Available;
-        Dot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, !draft.IsValid ? "WarningBrush" :
-            draft.Count == 0 && saved == null ? "SecondaryBrush" : "AccentBrush");
+        Status.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty, !draft.IsValid ? "WarningBrush" :
+            draft.Count == 0 && saved == null ? "SecondaryBrush" : "ForegroundBrush");
         Status.Text = !any ? "Monitoring only" : !draft.IsValid ? "Check your values" : draft.Count switch
         {
             0 when voltage && limit.HasValue => $"Voltage + {limit} °C",
@@ -601,7 +612,11 @@ public partial class MainWindow : Window
         }
         catch (OperationCanceledException) when (maintenanceRequested) { }
         catch (Exception ex) { Notice("Couldn’t reset CPU settings. " + ex.Message); }
-        finally { Busy(false); }
+        finally
+        {
+            Busy(false);
+            if (SettingsPane.Visibility == Visibility.Visible) ShowDeviceDetails();
+        }
         if (recheckPending && !suspended) await RefreshAsync();
     }
 
@@ -710,7 +725,7 @@ public partial class MainWindow : Window
             {
                 await Task.Run(() => report.Save(Path.Combine(PrivateStore.DirectoryPath, "results.json")));
             }
-            catch (Exception) { warning = "Could not save this report. See Device details in Settings."; }
+            catch (Exception) { warning = "Could not save this report. Open Settings → Device → Show details."; }
         }
         if (closed) return false;
         if (plan != null && !Stopping && (!token.IsCancellationRequested || !SignInPlan.NothingSent(results)))
@@ -747,9 +762,10 @@ public partial class MainWindow : Window
     {
         OverlayMaster.IsChecked = EditorHost.IsEnabled = overlay.Options.Enabled;
         tray?.SetOverlayEnabled(overlay.Options.Enabled);
-        string[] sensor = overlay.TemperatureText.Split('·');
-        SensorLabel.Text = sensor[0].Trim();
-        Temperature.Text = sensor[^1].Trim();
+        LiveTemperature.ToolTip = overlay.TemperatureLabel;
+        Temperature.Text = overlay.TemperatureText;
+        System.Windows.Automation.AutomationProperties.SetName(Temperature,
+            $"Current CPU temperature, {LiveTemperature.ToolTip}, {Temperature.Text}");
         bool shown = overlay.IsVisible;
         OverlayButton.SetResourceReference(ForegroundProperty, overlay.Error != null ? "WarningBrush" :
             shown || EditorHost.Visibility == Visibility.Visible ? "AccentBrush" : "SecondaryBrush");
@@ -784,10 +800,12 @@ public partial class MainWindow : Window
         if (page == null) ShowReapply();
         if (page == "Game overlay") EditorHost.Content ??= overlay.CreateEditor();
         DetailTitle.Text = page;
-        Home.Visibility = Footer.Visibility = ShowIf(page == null);
+        Home.Visibility = ShowIf(page == null);
+        Footer.Visibility = ShowIf(page == null && !controlsUnavailable);
         ExitButton.Visibility = SettingsPane.Visibility = ShowIf(page == "Settings");
         OverlayMaster.Visibility = EditorHost.Visibility = ShowIf(page == "Game overlay");
         Detail.Visibility = ShowIf(page != null);
+        RefreshWindowHeight();
         Gear.SetResourceReference(ForegroundProperty, page == "Settings" ? "AccentBrush" : "SecondaryBrush");
         DisplayOverlay();
         DetailScroll.ScrollToHome();

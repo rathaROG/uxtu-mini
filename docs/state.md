@@ -9,15 +9,23 @@ Use the [README](../README.md) for user steps and the [hardware guide](hardware.
 | Location | Role |
 | --- | --- |
 | `%LocalAppData%\UXTU Mini\preferences.json` | Per-user tray, close, theme, color, [overlay](overlay.md#visibility-and-capture), skip reminder and repeat interval preferences. Mini saves your chosen readings. Compact view and sample values are temporary. Missing, invalid or oversized files fall back to defaults. |
-| Task Scheduler `\UXTU Mini - <SID>` | **Start at Windows sign-in** reflects the actual task. [StartupTask](../src/Mini.App/Platform/StartupTask.cs) checks the source, user, trigger, principal, executable, working directory and `--startup` argument. It leaves mismatched tasks alone. |
+| Task Scheduler `\UXTU Mini - <SID>` | **Start Mini with Windows** reflects the actual task. [StartupTask](../src/Mini.App/Platform/StartupTask.cs) checks the source, user, trigger, principal, executable, working directory and `--startup` argument. It leaves mismatched tasks alone. |
 | `%ProgramData%\UXTU Mini\last-dispatch.json` | One machine-wide [SessionJournal](../src/Mini.App/Platform/SessionJournal.cs) entry. Saved inputs and consent require the matching Windows SID and full [CPU identity](../src/Mini.Core/Contracts.cs). A dispatch from another account can replace the record. A same-boot unresolved write blocks all accounts. |
 | `HKLM\SOFTWARE\UXTU Mini Session\Token` | [BootMarker](../src/Mini.App/Platform/BootMarker.cs) stores a GUID in a volatile, protected key. It identifies the kernel session across sign-outs and app restarts. |
-| `%ProgramData%\UXTU Mini\<SID>\results.json` | [OperationReport](../src/Mini.App/Platform/OperationReport.cs) keeps the latest 64 diagnostic reports. Mini does not load this file for badges or **Device details**. |
+| `%ProgramData%\UXTU Mini\<SID>\results.json` | [OperationReport](../src/Mini.App/Platform/OperationReport.cs) keeps the latest 64 diagnostic reports. Mini does not load this file for badges or the **Device** section in Settings. |
 | `%ProgramData%\UXTU Mini\<SID>\frames.owner` | [FrameMonitor](../src/Mini.App/Overlay/FrameMonitor.cs) tracks ownership of the overlay’s event tracing session. |
 
 [Storage](../src/Mini.App/Platform/Storage.cs) checks the protected directories and writes JSON through a flushed temporary file followed by replacement. A corrupt report history can be moved aside automatically. A malformed journal blocks tuning. Preferences and reports never authorize writes.
 
-[PlatformDiagnostics](../src/Mini.App/Platform/PlatformDiagnostics.cs) reads the BIOS version string, Windows build and PawnIO package version. Approval checks that BIOS version string. It cannot detect every setting changed in firmware. [PawnStatus](../src/Mini.App/Platform/PawnStatus.cs) separately tests whether Mini can open the driver. **Device details** shows the latest probe and request with current system metadata. An explicit **Check again** refreshes capabilities and can discard edits after confirmation.
+[PlatformDiagnostics](../src/Mini.App/Platform/PlatformDiagnostics.cs) reads the BIOS version string, Windows build and PawnIO package version. Approval checks that BIOS version string. It cannot detect every setting changed in firmware. [PawnStatus](../src/Mini.App/Platform/PawnStatus.cs) separately tests whether Mini can open the driver. [Settings → Device](../src/Mini.App/MainWindow.Settings.cs) shows a summary of the CPU, driver, latest request and warnings. **Show details** expands the latest probe and request with current system metadata. **Copy details** uses the full text in either view. If the clipboard is busy, Mini expands and selects the report for manual copying. An explicit **Check again** refreshes capabilities and can discard edits after confirmation.
+
+## Home and Settings
+
+[Home](../src/Mini.App/MainWindow.Home.cs) starts at 460 × 522 logical pixels. Split voltage, expanded sign-in choices and secondary pages can use a taller window. Manual resizing takes precedence. Home scrolls above a fixed footer. **Discard** is visible while edits are pending, including invalid edits. **Reset and restart…** lives under **Settings → CPU settings**.
+
+**Now** is a sensor reading. The [editor](../src/Mini.App/FieldView.xaml) shows **Current** or **Current limit** when the Intel readback differs from the entered value. Failure notes carry the target and available readback. A verified match needs only the badge. AMD notes distinguish last-sent targets from saved values whose current state is unknown.
+
+Home hides unavailable sliders and keeps a short reason under the remaining control. With both unavailable, the recovery panel explains the cause and **Game overlay** opens the editor without enabling it. Failed or uncertain requests, approval controls and safety notices can still be visible in this state.
 
 ## From edit to hardware
 
@@ -41,7 +49,7 @@ Successful replay keeps approval. A successful manual request can retain it only
 
 ### Showing the previous Intel request
 
-After an ordinary exit or an installer upgrade, `RefreshAsync` reads `SessionJournal.PreviousIntelRequestFor` under the writer lock. Only a completed dispatch for the same Windows boot, CPU and account qualifies. The snapshot uses the actual `Request` and `Results`. The merged `SavedInputs` and `LastSent` can include unrelated earlier settings. **Device details** labels the snapshot **Previous request** and omits the build and system metadata that the journal does not store.
+After an ordinary exit or an installer upgrade, `RefreshAsync` reads `SessionJournal.PreviousIntelRequestFor` under the writer lock. Only a completed dispatch for the same Windows boot, CPU and account qualifies. The snapshot uses the actual `Request` and `Results`. The merged `SavedInputs` and `LastSent` can include unrelated earlier settings. **Settings → Device** labels the snapshot **Previous request** and omits the build and system metadata that the journal does not store.
 
 `FieldResult.FromPrevious` checks the saved target and fresh readback for each verified field, including the exact encoding for negative offsets. A linked pair needs both requested domains to match. Failed and skipped steps identify their original targets. Editing a field temporarily hides its badge. A new request takes precedence, and wake or Reset clears the view. AMD results stay local to the running instance since wake. Displaying history cannot dispatch a request or change sign-in approval.
 
@@ -53,10 +61,10 @@ After an ordinary exit or an installer upgrade, `RefreshAsync` reads `SessionJou
 | --- | --- |
 | Enable Windows startup | Registers or enables the task. This alone grants no permission to tune. |
 | Turn on **Apply at sign-in** | Enables startup if needed. Revalidates a matching paused selection or waits for a new selection. With neither target selected, the switch returns to off next launch. |
-| Change **CPU voltage** or **Max CPU temperature** | Saves the selection immediately without a confirmation dialog or changing startup. Removing the last choice removes approval. Adding a target checks the task, driver, conflicts, current capabilities, BIOS version and session evidence. |
-| **Show reminder for skip (Hold Shift)** | `ShowSkipReminder` defaults to true. Turning it off hides the popup and preserves the ten-second window for Shift. |
+| Change **Voltage offset** (AMD **Curve Optimizer**) or **Temperature limit** | Saves the selection immediately without a confirmation dialog or changing startup. Removing the last choice removes approval. Adding a target checks the task, driver, conflicts, current capabilities, BIOS version and session evidence. |
+| **Show reminder** | `ShowSkipReminder` defaults to true. Turning it off hides the popup and preserves the ten-second window for Shift. |
 | **Reapply every** | `ReapplySeconds` accepts **None** (0), 5, 10, 30 or 60 seconds. New and older approvals default to 0. Only the interval in the protected approval can schedule repeats. Changing it revises that approval under the writer lock and preserves the exact targets. |
-| Turn off **Apply at sign-in** | Stops repeats and pauses the selection, retaining its targets and leaving startup unchanged. Turning it back on restores matching choices for the next sign-in. |
+| Turn off **Apply at sign-in** | Stops repeats and collapses the choices. A **Paused** summary retains the selected targets and interval. Windows startup stays enabled. Turning it back on restores matching choices for the next sign-in. |
 | Disable Windows startup | Clears active or eligible paused choices before requesting task removal. |
 
 `SessionJournal.CanReapply` normally requires a fully successful previous request. A partial failure can leave a saved temperature available for manual **Apply** while the sign-in switch stays disabled. Sign-in can include an explicitly selected saved zero even though **Apply saved** omits zero offsets.
@@ -80,12 +88,12 @@ Every repeat goes through the same protected authorization, session, desktop, dr
 - A locked or secure desktop defers the tick, including loss of input immediately before dispatch. A temporary failure to read Windows startup history or the BIOS version blocks that tick. A changed boot marker, logon, known BIOS version or disabled startup task still invalidates approval.
 - Sensor and writer lock contention, busy Intel MSR or PCI access and an explicit AMD busy response can defer a repeat. [TuningSession.IsTransientBusy](../src/Mini.Core/TuningSession.cs) covers first-step contention followed only by skipped operations. A busy initial sign-in request cannot start repeats.
 - For a later AMD `0xFC`, [SessionJournal](../src/Mini.App/Platform/SessionJournal.cs) requires an active repeat and an identical, fully accepted automatic request on this boot. The approval, saved values, last sent values and ordered commands must match. Every step before the busy response must be accepted and every later step skipped. Only a successful journal restoration permits another interval. Other partial failures, uncertain writes and failed journal saves stop the schedule.
-- The CPU editor, sign-in controls and **Start at Windows sign-in** in Settings stay enabled during a repeat and its refresh so keyboard focus stays in place. `SaveWhenReady` cancels a pending dispatch and waits for the check to finish before changing approval, the interval or Windows startup. A power change invalidates a queued save. A failed write that clears CPU approval still permits the requested startup change.
+- The CPU editor, sign-in controls and **Start Mini with Windows** in Settings stay enabled during a repeat and its refresh so keyboard focus stays in place. `SaveWhenReady` cancels a pending dispatch and waits for the check to finish before changing approval, the interval or Windows startup. A power change invalidates a queued save. A failed write that clears CPU approval still permits the requested startup change.
 - Changes to the selection or interval require the same approval. Adding a target also requires the same offered values. Pausing and removing consent work even if an unselected reading becomes unavailable.
 - Switching Intel **Link cache** cancels repeats and changes the draft immediately. The post-write refresh preserves that choice even if no offsets were edited, provided the same controls remain available and voltage needs no review.
 - Deferred ticks preserve the previous report and badges. The next interval runs the full checks again. An edit stops repeats. If the cancellation check vetoes dispatch and no command was sent, Mini keeps the previous report and hides only the edited field’s badge. If a command has gone out, Mini binds the actual result to the original values and preserves the draft. Pause, manual requests, confirmed Reset, recheck, suspend, shutdown and maintenance also cancel pending work.
 
-[MainWindow.Repeat](../src/Mini.App/MainWindow.Repeat.cs) shows a [one-word status](../README.md#change-or-stop-repeats) when an interval is selected. [ReapplyNotification](../src/Mini.App/ReapplyNotification.xaml.cs) shows failures for three seconds without taking focus or intercepting clicks. It reuses one window and works independently of the game overlay. A successful popup normally suppresses the tray balloon. If approval is lost or a restart is required, [TrayFeedback](../src/Mini.App/Platform/Tray.cs) also queues one warning while Mini is hidden, even if an ordinary warning already appeared. Opening Mini resets that limit.
+[MainWindow.Repeat](../src/Mini.App/MainWindow.Repeat.cs) shows a [one-word status](../README.md#change-or-stop-repeats) when an interval is selected. A collapsed sign-in panel keeps **Paused** or **Stopped** in its heading, including a paused one-time selection. [ReapplyNotification](../src/Mini.App/ReapplyNotification.xaml.cs) shows failures for three seconds without taking focus or intercepting clicks. It reuses one window and works independently of the game overlay. A successful popup normally suppresses the tray balloon. If approval is lost or a restart is required, [TrayFeedback](../src/Mini.App/Platform/Tray.cs) also queues one warning while Mini is hidden, even if an ordinary warning already appeared. Opening Mini resets that limit.
 
 ### Boot history and upgrades
 
@@ -105,6 +113,7 @@ Reset clears saved targets, dispatch history, review flags and active or paused 
 
 Use [the build guide](build.md) to run the simulated tests. [Program.cs](../tests/Mini.UiTests/Program.cs) exercises the window and tray. For narrower cases, start with the relevant fixtures.
 
+- [Compact fields and inline readback](../tests/Mini.UiTests/FieldDesignCases.cs), [Settings, diagnostics and reset](../tests/Mini.UiTests/SettingsDesignCases.cs)
 - [Saved inputs](../tests/Mini.UiTests/SavedInputsCases.cs) and [Intel readback](../tests/Mini.UiTests/ReadbackCases.cs)
 - [Intel result badges and device details after reopening](../tests/Mini.UiTests/IntelReopenCases.cs)
 - [Sign-in plans](../tests/Mini.UiTests/SignInPlanCases.cs), [boot evidence](../tests/Mini.UiTests/SignInEvidenceCases.cs) and [countdown](../tests/Mini.UiTests/CountdownCases.cs)

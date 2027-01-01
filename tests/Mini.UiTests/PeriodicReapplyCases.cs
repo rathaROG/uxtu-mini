@@ -359,6 +359,10 @@ internal static class PeriodicReapplyCases
                     clock.Delays.Count == 1 && journal.ApprovedFor(cpu) == null &&
                     notices.Count == 1 && notices[0].Contains("Apply at sign-in is off.") &&
                     w.RepeatStatus.Text == "Stopped", $"Stop, disarm and announce {scenario}");
+                Check(w.ReapplyOptions.Visibility == Visibility.Collapsed && w.ReapplyPanel.Visibility == Visibility.Visible &&
+                    w.ReapplyHeaderBadge.Visibility == Visibility.Visible && w.ReapplyHeaderStatus.Text == "Stopped" &&
+                    w.ReapplyHeaderBadge.ToolTip == w.RepeatBadge.ToolTip && w.StartupNotice.Visibility == Visibility.Visible,
+                    $"A collapsed card still shows the stopped badge and reason after {scenario}");
                 if (scenario is "unknown" or "later unknown") Check(journal.BlockReason() != null && notices[0].Contains("Restart Windows"),
                     "Unknown repeat retains the restart guard and explains recovery");
                 if (scenario == "partial") Check(notices[0].Contains("Only part") && journal.PartialFor(cpu) &&

@@ -11,7 +11,9 @@ internal sealed record FieldResult(Outcome Status, string? Message, string Detai
 {
     public string Badge => Status == Outcome.NotSent ? "Not sent" : Status.ToString();
     public string Tooltip => Details;
-    private string? PreviousTarget { get; init; }
+    private bool Previous { get; init; }
+    private string? Requested { get; init; }
+    internal string? Note => Previous && Message != null ? "Previous request · " + Message : Message;
 
     private static int Severity(Outcome value) => value switch
     {
@@ -37,6 +39,27 @@ internal sealed record FieldResult(Outcome Status, string? Message, string Detai
         field.Range.Current is int current &&
         (target == null || target == current && (current >= 0 || field.Range.ExactOffset));
 
+    private static string IntelProblem(OperationResult result, int target, DraftField field)
+    {
+        string value = $"{DraftField.Format(target)} {field.Unit}";
+        if (result.Status == Outcome.Skipped) return $"{value} skipped.";
+
+        string message = $"{value} failed.";
+        if (field.Range.Current is int current)
+        {
+            if (current == target && current < 0 && !field.Range.ExactOffset)
+                return message + " The exact offset differs despite rounding.";
+            // A fresh probe can disagree with the original failure. Only say
+            // "still" when all three mailbox readings agree.
+            bool unchanged = result.IntelOffset is { } raw && raw.Before == raw.Observed &&
+                field.Range.Mailbox?.Reply == raw.Observed;
+            message += $" {(unchanged ? "Still" : "Now")} at {DraftField.Format(current)} {field.Unit}.";
+        }
+        // Keep explicit rejection reasons. The raw readback details stay in the tooltip.
+        if (result.IntelOffset == null) message += " " + (result.Message ?? result.Detail);
+        return message;
+    }
+
     internal static FieldResult? FromPrevious(PreviousIntelRequest previous, VoltageDomain? domain, DraftField field)
     {
         if (Target(previous.Request, domain) is not int target ||
@@ -47,18 +70,13 @@ internal sealed record FieldResult(Outcome Status, string? Message, string Detai
         // A failure can leave an earlier saved value in the editor. Name the
         // attempted target, and never describe a historical success as a new apply.
         string value = $"{DraftField.Format(target)} {field.Unit}";
-        string? note = result.Status switch
-        {
-            Outcome.Verified when field.Saved == target && MatchesReadback(field, target) => "Matches previous request",
-            Outcome.Failed => $"Previous request for {value} failed",
-            Outcome.Skipped => $"Previous request for {value} skipped",
-            _ => null
-        };
-        if (note == null) return null;
+        if (result.Status == Outcome.Verified && (field.Saved != target || !MatchesReadback(field, target))) return null;
+        if (result.Status is not (Outcome.Verified or Outcome.Failed or Outcome.Skipped)) return null;
+        string? note = result.Status == Outcome.Verified ? null : IntelProblem(result, target, field);
         var details = previous.Heading + Environment.NewLine +
             (previous.AtSignIn ? OperationReport.SignInSource + Environment.NewLine : "") +
             $"{result.Label} · {value} · {result.Status} · {result.Detail}";
-        return new(result.Status, note, details) { PreviousTarget = value };
+        return new(result.Status, note, details) { Previous = true, Requested = value };
     }
 
     internal static FieldResult? For(OperationReport report, VoltageDomain? domain, DraftField field)
@@ -82,7 +100,9 @@ internal sealed record FieldResult(Outcome Status, string? Message, string Detai
         var message = result.Status switch
         {
             Outcome.Verified when report.Request == null => "Restored",
-            Outcome.Verified => result.Message ?? "Applied",
+            Outcome.Verified => null,
+            Outcome.Failed or Outcome.Skipped when report.Cpu.Vendor == "GenuineIntel" && target is int n =>
+                IntelProblem(result, n, field),
             // Last sent and unverified are already part of the AMD field note.
             Outcome.Accepted => null,
             _ => result.Message ?? result.Detail
@@ -93,7 +113,10 @@ internal sealed record FieldResult(Outcome Status, string? Message, string Detai
             message = "Only part of the limit was accepted. " + message;
         if (result.Status == Outcome.Unknown && field.Range.Available)
             message += " Restart Windows before another change.";
-        return new(result.Status, message, details);
+        return new(result.Status, message, details)
+        {
+            Requested = target is int requested ? $"{DraftField.Format(requested)} {field.Unit}" : null
+        };
     }
 
     internal static FieldResult? Linked(FieldResult? core, FieldResult? cache)
@@ -106,21 +129,22 @@ internal sealed record FieldResult(Outcome Status, string? Message, string Detai
             return single with { Message = single.Message == null ? scope : $"{scope} · {single.Message}" };
         }
 
-        static string Describe(string name, FieldResult item)
+        string Describe(string name, FieldResult item)
         {
-            if (item.PreviousTarget != null)
-                return $"{name} {item.PreviousTarget} {item.Badge.ToLowerInvariant()}";
-            if (item.Status == Outcome.Skipped) return $"{name} skipped";
+            if (item.Status == Outcome.Skipped && core.Requested == cache.Requested)
+                return $"{name} skipped.";
+            if (item.Status == Outcome.Verified && item.Requested != null)
+                return $"{name} {item.Requested} verified.";
             var text = string.IsNullOrEmpty(item.Message) ? item.Badge : item.Message;
-            return $"{name} {char.ToLowerInvariant(text[0])}{text[1..].TrimEnd('.')}";
+            return $"{name} {char.ToLowerInvariant(text[0])}{text[1..].TrimEnd('.')}.";
         }
         var worst = Severity(core.Status) >= Severity(cache.Status) ? core : cache;
         string? message = core.Message;
         if (core.Status != cache.Status || core.Message != cache.Message)
+            message = $"{Describe("Core", core)} {Describe("Cache", cache)}";
+        return new(worst.Status, message, core.Details + Environment.NewLine + cache.Details)
         {
-            message = $"{Describe("Core", core)} · {Describe("Cache", cache)}";
-            if (core.PreviousTarget != null) message = "Previous request · " + message;
-        }
-        return new(worst.Status, message, core.Details + Environment.NewLine + cache.Details);
+            Previous = core.Previous
+        };
     }
 }

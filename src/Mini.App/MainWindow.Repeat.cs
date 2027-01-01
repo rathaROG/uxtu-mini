@@ -56,11 +56,23 @@ public partial class MainWindow
     private void DescribeRepeat()
     {
         var (label, brush, tip) = RepeatFeedback();
-        RepeatBadge.Visibility = ShowIf(label.Length > 0);
+        bool expanded = ReapplyOptions.Visibility == Visibility.Visible;
+        RepeatBadge.Visibility = ShowIf(expanded && label.Length > 0);
         RepeatStatus.Text = label;
         RepeatStatus.SetResourceReference(ForegroundProperty, brush);
         RepeatBadge.ToolTip = ReapplySeconds.ToolTip = tip;
         System.Windows.Automation.AutomationProperties.SetItemStatus(ReapplySeconds, label);
+
+        // A paused one-time request still has a selection. A failed repeat
+        // may have lost approval, collapsing the row containing its status.
+        string header = expanded ? "" : label == "Stopped" ? label :
+            ReapplySummary.Visibility == Visibility.Visible ? "Paused" : "";
+        ReapplyHeaderBadge.Visibility = ShowIf(header.Length > 0);
+        ReapplyHeaderStatus.Text = header;
+        ReapplyHeaderStatus.SetResourceReference(ForegroundProperty, header == "Stopped" ? "WarningBrush" : "SecondaryBrush");
+        ReapplyHeaderBadge.ToolTip = header == "Stopped" ? tip : null;
+        System.Windows.Automation.AutomationProperties.SetItemStatus(ReapplySwitch, header);
+        ReapplyPanel.Visibility = ShowIf(!controlsUnavailable || expanded || header.Length > 0);
     }
 
     private void SetRepeatProgress(string? waiting)
@@ -272,8 +284,7 @@ public partial class MainWindow
             if (recheckPending && !suspended) await RefreshAsync();
             if (failure != null && !Stopping)
             {
-                ReapplyStatus.Text = failure;
-                ReapplyStatus.Visibility = Visibility.Visible;
+                ReapplySaveError(failure);
             }
         }
     }

@@ -1,6 +1,6 @@
 <UserControl x:Class="UxtuMini.FieldView" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Foreground="{DynamicResource ForegroundBrush}">
-  <StackPanel Margin="20,6,20,10">
+  <StackPanel Margin="19,7,19,14">
     <DockPanel MinHeight="40">
       <ToggleButton x:Name="LinkSwitch" Style="{StaticResource Switch}" DockPanel.Dock="Right"
                     AutomationProperties.Name="Link cache" ToolTip="Use the same offset for Core and Cache."
@@ -15,6 +15,7 @@
           <Grid>
             <Border CornerRadius="10" Background="{Binding Foreground, ElementName=BadgeText}" Opacity="0.12"/>
             <TextBlock x:Name="BadgeText" Text="{Binding Result.Badge}" Margin="8,2" VerticalAlignment="Center"
+                       AutomationProperties.HelpText="{Binding Result.Tooltip}"
                        FontSize="12" FontWeight="SemiBold">
               <TextBlock.Style>
                 <Style TargetType="TextBlock">
@@ -41,7 +42,9 @@
             </TextBlock>
           </Grid>
         </Border>
-        <TextBlock x:Name="Method" VerticalAlignment="Center" Foreground="{DynamicResource SecondaryBrush}" FontSize="14"/>
+        <TextBlock x:Name="CurrentText" Text="{Binding CurrentText}" Margin="12,0,0,0"
+                   VerticalAlignment="Center" Style="{StaticResource Soft}"
+                   Visibility="{Binding HasCurrentText, Converter={StaticResource Visible}}"/>
       </WrapPanel>
     </DockPanel>
     <Grid x:Name="ValuePanel" Visibility="{Binding Range.Available, Converter={StaticResource Visible}}" Height="38">
@@ -94,9 +97,20 @@
                Visibility="{Binding HasNote, Converter={StaticResource Visible}}">
       <TextBlock.Style>
         <Style TargetType="TextBlock" BasedOn="{StaticResource Soft}">
-          <Style.Triggers><DataTrigger Binding="{Binding HasError}" Value="True">
-            <Setter Property="Foreground" Value="{DynamicResource WarningBrush}"/>
-          </DataTrigger></Style.Triggers>
+          <Style.Triggers>
+            <DataTrigger Binding="{Binding HasError}" Value="True">
+              <Setter Property="Foreground" Value="{DynamicResource WarningBrush}"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding Result.Status}" Value="NotSent">
+              <Setter Property="Foreground" Value="{DynamicResource WarningBrush}"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding Result.Status}" Value="Failed">
+              <Setter Property="Foreground" Value="{DynamicResource DangerBrush}"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding Result.Status}" Value="Unknown">
+              <Setter Property="Foreground" Value="{DynamicResource DangerBrush}"/>
+            </DataTrigger>
+          </Style.Triggers>
         </Style>
       </TextBlock.Style>
     </TextBlock>
