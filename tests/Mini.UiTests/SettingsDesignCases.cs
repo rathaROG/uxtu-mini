@@ -81,6 +81,11 @@ internal static class SettingsDesignCases
             Click(window.DetailsToggle);
             clipboardBusy = true;
             Click(window.CopyDetailsButton);
+            Program.Draw(window, "settings-copy-busy-460", 980, 460);
+            Check(window.CopyFeedback.ActualHeight is > 0 and <= 32 &&
+                window.CopyFeedback.TranslatePoint(new Point(), window.DetailsToggle).X >= window.DetailsToggle.ActualWidth &&
+                window.CopyFeedback.TranslatePoint(new Point(window.CopyFeedback.ActualWidth, 0), window.CopyDetailsButton).X <= 0,
+                "The manual copy shortcut fits between both actions at minimum width");
             Check(window.DeviceInfo.Visibility == Visibility.Visible && window.DeviceInfo.SelectedText == copied &&
                 window.CopyFeedback.Text.Contains("Ctrl+C") && reads == 2 && adapter.Count == 1,
                 "A busy clipboard offers a manual copy without rechecking the device or reapplying");

@@ -130,7 +130,11 @@
         <Setter Property="BorderBrush" Value="Transparent"/>
         <Setter Property="Padding" Value="6,4"/>
     </Style>
-    <Style x:Key="Link" TargetType="Button" BasedOn="{StaticResource Flat}">
+    <!-- Row-edge actions offset the outer margin so their labels stay aligned. -->
+    <Style x:Key="TextAction" TargetType="Button" BasedOn="{StaticResource Flat}">
+        <Setter Property="Padding" Value="8,4"/>
+    </Style>
+    <Style x:Key="Link" TargetType="Button" BasedOn="{StaticResource TextAction}">
         <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
         <Setter Property="FontWeight" Value="SemiBold"/>
     </Style>

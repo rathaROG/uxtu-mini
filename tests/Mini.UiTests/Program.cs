@@ -512,6 +512,16 @@ internal static class Program
         double Right(FrameworkElement element) => Left(element) + element.ActualWidth;
         double Middle(FrameworkElement element) =>
             element.TranslatePoint(new Point(0, element.ActualHeight / 2), w.Surface).Y;
+        void CheckTextAction(Button button, bool right)
+        {
+            var row = (FrameworkElement)button.Parent;
+            var frame = (Border)button.Template.FindName("Frame", button);
+            var label = ((Grid)frame.Child).Children.OfType<ContentPresenter>().Single();
+            double edge = right ? Right(row) - Right(label) : Left(label) - Left(row);
+            Check(label.ActualWidth > 0 && Left(label) - Left(frame) >= 8 && Right(frame) - Right(label) >= 8 &&
+                Math.Abs(edge) <= 1.5 && Left(frame) >= 0 && Right(frame) <= width,
+                $"{name}: {button.Content} keeps its text aligned and inset from the focus and hover edges");
+        }
         if (width == 460)
             Check(w.VersionBadge.Visibility == Visibility.Visible && w.VersionBadge.IsAncestorOf(w.BuildLabel) &&
                 w.BuildLabel.Text == OperationReport.Version && w.BuildLabel.ActualWidth > 0 &&
@@ -519,6 +529,12 @@ internal static class Program
                 $"{name}: the version number fits before the overlay button at minimum width");
         if (w.Detail.Visibility == Visibility.Visible && w.SettingsPane.Visibility == Visibility.Visible)
         {
+            CheckTextAction(w.ExitButton, right: true);
+            CheckTextAction(w.DetailsToggle, right: false);
+            CheckTextAction(w.CopyDetailsButton, right: true);
+            CheckTextAction(w.ResetButton, right: true);
+            if (w.RetryCheck.Visibility == Visibility.Visible) CheckTextAction(w.RetryCheck, right: true);
+            if (w.MissingDriver.Visibility == Visibility.Visible) CheckTextAction(w.SettingsDriverLink, right: false);
             Check(w.SignIn.GetType() == typeof(ToggleButton) && w.StartTray.GetType() == typeof(ToggleButton) &&
                 w.SignIn.Content is "Start Mini with Windows" && w.StartTray.Content is "Start in tray at sign-in" &&
                 w.SignIn.Style == w.FindResource("Switch") && w.StartTray.Style == w.SignIn.Style &&
@@ -543,6 +559,8 @@ internal static class Program
                 Left(w.OverlayMaster) + w.OverlayMaster.ActualWidth <= width,
                 $"{name}: the overlay master fits to the right of the page title");
             var editor = (OverlayEditor)w.EditorHost.Content;
+            CheckTextAction(editor.ResetReadingsButton, right: true);
+            CheckTextAction(editor.ResetDisplayButton, right: false);
             Check(Middle(editor.ShowPanel) < Middle(editor.ReadingsSummary) &&
                 Middle(editor.SystemFields) < Middle(editor.Corners) && editor.ResetReadingsButton.Content is "Reset readings",
                 $"{name}: readings sit between the visibility controls and display options");
@@ -604,6 +622,9 @@ internal static class Program
             }
         }
         if (w.Home.Visibility != Visibility.Visible) return;
+        if (w.DriverPanel.Visibility == Visibility.Visible && w.DriverLink.Visibility == Visibility.Visible)
+            CheckTextAction(w.DriverLink, right: false);
+        if (w.MonitoringBar.Visibility == Visibility.Visible) CheckTextAction(w.MonitoringOverlay, right: true);
         if (width == 460 && w.Footer.Visibility == Visibility.Visible)
             Check(w.SettingsPane.IsAncestorOf(w.ResetButton) && !w.Footer.IsAncestorOf(w.ResetButton) &&
                 w.ApplyButton.ActualWidth > 0 && Right(w.ApplyButton) <= width &&

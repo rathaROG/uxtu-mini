@@ -62,7 +62,7 @@
             <DockPanel Margin="0,12,0,0">
               <Button x:Name="DriverRecheck" DockPanel.Dock="Right" VerticalAlignment="Center" MinHeight="37"
                       Content="Check again" Click="Recheck" Padding="11,5" Margin="12,0,0,0"/>
-              <Button x:Name="DriverLink" Style="{StaticResource Link}" Padding="0,4" HorizontalAlignment="Left"
+              <Button x:Name="DriverLink" Style="{StaticResource Link}" Margin="-8,0,0,0" HorizontalAlignment="Left"
                       Content="Open PawnIO homepage  ↗" Click="Homepage"/>
             </DockPanel>
           </StackPanel>
@@ -86,7 +86,7 @@
           </StackPanel>
         </Border>
         <DockPanel x:Name="MonitoringBar" Visibility="Collapsed" Margin="0,2,0,0" MinHeight="40">
-          <Button x:Name="MonitoringOverlay" DockPanel.Dock="Right" Content="Game overlay  →" Padding="0,4"
+          <Button x:Name="MonitoringOverlay" DockPanel.Dock="Right" Content="Game overlay  →" Margin="0,0,-8,0"
                   Style="{StaticResource Link}" Click="OpenEditor" AutomationProperties.Name="Game overlay settings"/>
           <TextBlock Style="{StaticResource Soft}" Text="Monitoring only" VerticalAlignment="Center"/>
         </DockPanel>
@@ -185,10 +185,10 @@
                       ToolTip="Enable the overlay and its shortcuts">
           <TextBlock Text="Enable overlay" Foreground="{DynamicResource SecondaryBrush}" Margin="0,0,10,0"/>
         </ToggleButton>
-        <Button x:Name="ExitButton" Grid.Column="2" Content="Exit Mini" Height="36" Padding="0,4" Click="ExitClick"
+        <Button x:Name="ExitButton" Grid.Column="2" Content="Exit Mini" Height="36" Margin="0,0,-8,0" Click="ExitClick"
                 Visibility="Collapsed" ToolTip="Exit Mini" AutomationProperties.Name="Exit Mini">
           <Button.Style>
-            <Style TargetType="Button" BasedOn="{StaticResource Flat}">
+            <Style TargetType="Button" BasedOn="{StaticResource TextAction}">
               <Style.Triggers>
                 <Trigger Property="IsMouseOver" Value="True"><Setter Property="Foreground" Value="{DynamicResource DangerBrush}"/></Trigger>
               </Style.Triggers>
@@ -251,8 +251,9 @@
             <Border x:Name="MissingDriver" Style="{StaticResource Panel}" Margin="0,12,0,0" Padding="19,12" Visibility="Collapsed">
               <StackPanel>
                 <TextBlock x:Name="DriverStatus" TextWrapping="Wrap" FontWeight="SemiBold"/>
-                <WrapPanel Margin="-6,5,0,0">
-                  <Button Style="{StaticResource Link}" Content="Open PawnIO homepage  ↗" Click="Homepage" Margin="0,0,14,0"/>
+                <WrapPanel Margin="0,5,0,0">
+                  <Button x:Name="SettingsDriverLink" Style="{StaticResource Link}" Margin="-8,0,12,0"
+                          Content="Open PawnIO homepage  ↗" Click="Homepage"/>
                   <Button Content="Check again" Click="Recheck" Padding="11,5"/>
                 </WrapPanel>
               </StackPanel>
@@ -260,7 +261,7 @@
             <Border x:Name="DeviceDetails" Style="{StaticResource Panel}" Margin="0,12,0,0" Padding="19,12">
               <StackPanel>
                 <DockPanel MinHeight="34">
-                  <Button x:Name="RetryCheck" DockPanel.Dock="Right" Style="{StaticResource Link}" Padding="0,4"
+                  <Button x:Name="RetryCheck" DockPanel.Dock="Right" Style="{StaticResource Link}" Margin="0,0,-8,0"
                           Click="Recheck" Content="Check again"/>
                   <TextBlock Text="Device" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center"/>
                 </DockPanel>
@@ -269,9 +270,9 @@
                 <TextBlock x:Name="DeviceWarning" Style="{StaticResource Soft}" Margin="0,3,0,0" Visibility="Collapsed"
                            Foreground="{DynamicResource WarningBrush}" AutomationProperties.LiveSetting="Polite"/>
                 <DockPanel MinHeight="32" Margin="0,7,0,0">
-                  <Button x:Name="CopyDetailsButton" DockPanel.Dock="Right" Style="{StaticResource Flat}" Padding="0,4"
+                  <Button x:Name="CopyDetailsButton" DockPanel.Dock="Right" Style="{StaticResource TextAction}" Margin="0,0,-8,0"
                           Content="Copy details" Click="CopyDetails" ToolTip="Copy the full device and request details"/>
-                  <Button x:Name="DetailsToggle" DockPanel.Dock="Left" Style="{StaticResource Link}" Padding="0,4"
+                  <Button x:Name="DetailsToggle" DockPanel.Dock="Left" Style="{StaticResource Link}" Margin="-8,0,0,0"
                           Content="Show details   ▾" Click="ToggleDetails" AutomationProperties.Name="Show details"/>
                   <TextBlock x:Name="CopyFeedback" Style="{StaticResource Soft}" VerticalAlignment="Center"
                              HorizontalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
@@ -284,7 +285,7 @@
             <Border Style="{StaticResource Panel}" Margin="0,12,0,0" Padding="19,12">
               <StackPanel>
                 <DockPanel MinHeight="32">
-                  <Button x:Name="ResetButton" DockPanel.Dock="Right" Style="{StaticResource Link}" Padding="0,4"
+                  <Button x:Name="ResetButton" DockPanel.Dock="Right" Style="{StaticResource Link}" Margin="0,0,-8,0"
                           Foreground="{DynamicResource WarningBrush}" Content="Reset and restart…" Click="ResetClick"
                           IsEnabled="False" ToolTipService.ShowOnDisabled="True"
                           AutomationProperties.Name="Reset saved CPU settings and restart Windows"/>
