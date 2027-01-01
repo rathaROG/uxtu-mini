@@ -95,6 +95,7 @@ foreach ($entry in $files) {
     $seen[$relative] = $entry.SHA256
 }
 foreach ($required in 'UXTU Mini.exe','UXTU Mini.dll','UXTU Mini.runtimeconfig.json','UXTU Mini.deps.json',
+    'MiniLauncher.exe','MiniLauncher.dll','MiniLauncher.runtimeconfig.json','MiniLauncher.deps.json',
     'Assets/Intel/PawnIO/IntelMSR.bin','Assets/AMD/PawnIO/RyzenSMU.bin') {
     if (-not $seen.ContainsKey($required)) { throw "Missing $required in the package." }
 }
@@ -208,7 +209,7 @@ function Remove-MiniStage([string]$Directory) {
 
 $programs = [Environment]::GetFolderPath('CommonPrograms')
 $shortcut = Join-Path $programs 'UXTU Mini.lnk'
-function Get-MiniPreviousShortcutHash {
+function Get-MiniPreviousShortcutHash([string]$previous, [string]$inventory, [string]$shortcut) {
     if (-not (Test-Path -LiteralPath $previous -PathType Container) -or
         -not (Test-Path -LiteralPath $shortcut -PathType Leaf)) { return }
     Assert-MiniRegularPath $previous
@@ -224,6 +225,126 @@ function Get-MiniPreviousShortcutHash {
     }
 }
 
+# WScript.Shell cannot set System.AppUserModel.ID. Use the link's own property
+# handler so a generated Shell ID cannot be mistaken for an explicit one.
+function Initialize-MiniShortcutStore {
+    if ('UxtuMini.ShortcutStore' -as [type]) { return }
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+
+namespace UxtuMini
+{
+    public static class ShortcutStore
+    {
+        [StructLayout(LayoutKind.Sequential)]
+        struct Key { public Guid Format; public uint Id; }
+
+        [StructLayout(LayoutKind.Explicit, Size = 24)]
+        struct PropVariant
+        {
+            [FieldOffset(0)] public ushort Type;
+            [FieldOffset(8)] public IntPtr Text;
+        }
+
+        [ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface IPropertyStore
+        {
+            void GetCount(out uint count);
+            void GetAt(uint index, out Key key);
+            void GetValue(ref Key key, out PropVariant value);
+            void SetValue(ref Key key, ref PropVariant value);
+            void Commit();
+        }
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, PreserveSig = false)]
+        static extern void SHGetPropertyStoreFromParsingName(string path, IntPtr context, uint flags,
+            ref Guid iid, out IPropertyStore store);
+        [DllImport("ole32.dll")]
+        static extern int PropVariantClear(ref PropVariant value);
+
+        // Read unless a new ID was supplied for a staged shortcut.
+        public static string AppId(string path, string newId = null)
+        {
+            const uint GPS_HANDLERPROPERTIESONLY = 1, GPS_READWRITE = 2;
+            const ushort VT_LPWSTR = 31;
+            var key = new Key { Format = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), Id = 5 };
+            Guid iid = typeof(IPropertyStore).GUID;
+            IPropertyStore store;
+            SHGetPropertyStoreFromParsingName(path, IntPtr.Zero,
+                newId == null ? GPS_HANDLERPROPERTIESONLY : GPS_READWRITE, ref iid, out store);
+            var value = new PropVariant();
+            try
+            {
+                if (newId == null)
+                {
+                    store.GetValue(ref key, out value);
+                    if (value.Type == 0) return null;
+                    if (value.Type != VT_LPWSTR) throw new InvalidOperationException("Unexpected shortcut ID type.");
+                    return Marshal.PtrToStringUni(value.Text);
+                }
+                value.Type = VT_LPWSTR;
+                value.Text = Marshal.StringToCoTaskMemUni(newId);
+                store.SetValue(ref key, ref value);
+                store.Commit();
+                return newId;
+            }
+            finally
+            {
+                PropVariantClear(ref value);
+                Marshal.ReleaseComObject(store);
+            }
+        }
+    }
+}
+'@
+}
+
+function Set-MiniStartShortcut([string]$programs, [string]$folder, [string]$previousHash) {
+    Assert-MiniRegularPath $programs
+    $path = Join-Path $programs 'UXTU Mini.lnk'
+    $launcher = Join-Path $folder 'MiniLauncher.exe'
+    $appId = 'UXTUMini.Desktop'
+    $replace = Test-Path -LiteralPath $path
+    if ($replace) {
+        # A previous ZIP install can own either a direct link or a launcher link.
+        if (-not $previousHash -or -not (Test-Path -LiteralPath $path -PathType Leaf)) { return }
+        Assert-MiniRegularPath $path
+        if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $previousHash) { return }
+        $existing = (New-Object -ComObject WScript.Shell).CreateShortcut($path)
+        if ($existing.Arguments -or $existing.TargetPath -notin $launcher, (Join-Path $folder 'UXTU Mini.exe')) { return }
+        $existingId = [UxtuMini.ShortcutStore]::AppId($path)
+        if ($existingId -and $existingId -cne $appId) { return }
+        if ($existing.TargetPath -eq $launcher -and $existingId -ceq $appId) { return $previousHash }
+    }
+
+    $temporary = Join-Path $programs ('UXTU Mini.stage-' + [guid]::NewGuid().ToString('N') + '.lnk')
+    if (Test-Path -LiteralPath $temporary) { throw 'Unexpected temporary shortcut.' }
+    try {
+        $link = (New-Object -ComObject WScript.Shell).CreateShortcut($temporary)
+        $link.TargetPath = $launcher
+        $link.WorkingDirectory = $folder
+        $link.Description = 'UXTU Mini'
+        $link.Save()
+        [void][UxtuMini.ShortcutStore]::AppId($temporary, $appId)
+        if ([UxtuMini.ShortcutStore]::AppId($temporary) -cne $appId) { throw 'Could not save the Start shortcut ID.' }
+        $hash = (Get-FileHash -LiteralPath $temporary -Algorithm SHA256).Hash
+        if ($replace) {
+            # Recheck ownership after staging, then replace the old link atomically.
+            Assert-MiniRegularPath $path
+            if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $previousHash) { return }
+            [IO.File]::Replace($temporary, $path, [System.Management.Automation.Language.NullString]::Value)
+        } else {
+            # Refuse to overwrite a shortcut that appeared since the check.
+            [IO.File]::Move($temporary, $path)
+        }
+        return $hash
+    }
+    finally {
+        if (Test-Path -LiteralPath $temporary -PathType Leaf) { Remove-Item -LiteralPath $temporary -Force }
+    }
+}
+
 $record = [ordered]@{
     Product = 'UXTU Mini'
     Schema = 1
@@ -236,6 +357,7 @@ $record = [ordered]@{
 # Leave the running installation untouched until a protected, verified
 # replacement is ready for a same-volume rename.
 Assert-MiniRegularPath $programs
+Initialize-MiniShortcutStore
 $committed = $false
 New-Item -ItemType Directory -Path $stage | Out-Null
 try {
@@ -250,12 +372,13 @@ try {
         }
     }
     Set-MiniFileOwner (Join-Path $stage 'UXTU Mini.exe')
+    Set-MiniFileOwner (Join-Path $stage 'MiniLauncher.exe')
     $record | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $marker -Encoding UTF8
     Set-MiniFileOwner $marker
 
     Invoke-MiniMaintenance 'prepare'
     try {
-        $record.ShortcutSHA256 = Get-MiniPreviousShortcutHash
+        $record.ShortcutSHA256 = Get-MiniPreviousShortcutHash $previous $inventory $shortcut
         if ($record.ShortcutSHA256) {
             $record | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $marker -Encoding UTF8
         }
@@ -278,29 +401,18 @@ finally {
     }
 }
 
-if (-not (Test-Path -LiteralPath $shortcut)) {
-    # File.Move refuses to overwrite a shortcut that appeared since the check.
-    $temporary = Join-Path $programs ($leaf + '.lnk')
-    if (Test-Path -LiteralPath $temporary) { throw 'Unexpected temporary shortcut.' }
-    try {
-        $link = (New-Object -ComObject WScript.Shell).CreateShortcut($temporary)
-        $link.TargetPath = $exe
-        $link.WorkingDirectory = $folder
-        $link.Description = 'UXTU Mini'
-        $link.Save()
-        $record.ShortcutSHA256 = (Get-FileHash -LiteralPath $temporary -Algorithm SHA256).Hash
-        [IO.File]::Move($temporary, $shortcut)
-        $record | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $folder $inventory) -Encoding UTF8
-        Write-Host 'Added UXTU Mini to the Start menu.'
-    }
-    finally {
-        if (Test-Path -LiteralPath $temporary -PathType Leaf) { Remove-Item -LiteralPath $temporary -Force }
-    }
-} elseif (-not $record.ShortcutSHA256) {
-    Write-Warning 'An existing Start menu shortcut was left alone.'
+$shortcutHash = Set-MiniStartShortcut $programs $folder $record.ShortcutSHA256
+if ($record.ShortcutSHA256 -ne $shortcutHash) {
+    $record.ShortcutSHA256 = $shortcutHash
+    $record | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $folder $inventory) -Encoding UTF8
 }
 if ($CleanInstall) {
     Invoke-MiniMaintenance 'cleanup'
     Write-Host 'Removed Mini settings, sign-in tasks and recovery data. PawnIO was left in place.'
 }
-Write-Host "Installed $exe. Open it when ready."
+if ($shortcutHash) {
+    Write-Host "Installed $exe. Open UXTU Mini from Start when ready."
+} else {
+    Write-Warning 'An existing Start menu shortcut was left alone.'
+    Write-Host "Installed $exe. Open $folder\MiniLauncher.exe when ready."
+}

@@ -31,6 +31,7 @@ foreach ($source in Get-ChildItem -LiteralPath $app -File -Recurse -Force) {
 }
 if ($manifest.Count -ne $expected.Count) { throw 'Staged application files are missing.' }
 foreach ($path in 'UXTU Mini.exe','coreclr.dll','PresentationFramework.dll','System.Diagnostics.EventLog.dll',
+    'MiniLauncher.exe','MiniLauncher.dll','MiniLauncher.runtimeconfig.json','MiniLauncher.deps.json',
     'Assets\AMD\PawnIO\RyzenSMU.bin','Assets\Intel\PawnIO\IntelMSR.bin') {
     if (!$expected.ContainsKey($path)) { throw "Self-contained payload missing $path" }
 }
@@ -107,12 +108,13 @@ try {
     $rules = @(Read-MiniRows 'SELECT `UpgradeCode`, `VersionMin`, `VersionMax`, `Attributes`, `ActionProperty` FROM `Upgrade`' 'Code','Min','Max','Flags','Action')
     $version = $properties['ProductVersion']
     $project = Join-Path $PSScriptRoot '..\..\Directory.Build.props'
-    $expectedVersion = ([xml](Get-Content -LiteralPath $project -Raw)).Project.PropertyGroup.Version
+    $expectedVersion = ([xml](Get-Content -LiteralPath $project -Raw)).SelectSingleNode('/Project/PropertyGroup/Version').InnerText
     $appVersion = [Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $app 'UXTU Mini.exe')).FileVersion
+    $launcherVersion = [Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $app 'MiniLauncher.exe')).FileVersion
     $appManifest = Join-Path $PSScriptRoot '..\..\src\Mini.App\app.manifest'
     $manifestVersion = ([xml](Get-Content -LiteralPath $appManifest -Raw)).assembly.assemblyIdentity.version
     if ($version -ne $expectedVersion -or $appVersion -ne "$version.0" -or $manifestVersion -ne $appVersion -or
-        $package.Name -ne "UXTU-Mini-$version-win-x64.msi" -or
+        $launcherVersion -ne $appVersion -or $package.Name -ne "UXTU-Mini-$version-win-x64.msi" -or
         $properties['UpgradeCode'] -ne $upgrade -or $rules.Count -ne 4) {
         throw 'Unexpected app version, package version, file name or upgrade identity.'
     }
@@ -296,17 +298,24 @@ try {
 
     # A WiX advertised shortcut names a feature, not a file path. Its owning
     # component's key file is what Windows Installer will actually launch.
-    $links = @(Read-MiniRows 'SELECT `Name`, `Directory_`, `Component_`, `Target`, `WkDir`, `Arguments` FROM `Shortcut`' 'Name','Folder','Component','Target','Working','Args')
+    $links = @(Read-MiniRows 'SELECT `Shortcut`, `Name`, `Directory_`, `Component_`, `Target`, `WkDir`, `Arguments` FROM `Shortcut`' 'Id','Name','Folder','Component','Target','Working','Args')
     if ($links.Count -ne 1) { throw 'Expected a single Start menu shortcut.' }
     $link = $links[0]
     if ((Get-MiniTargetName $link.Name) -ne 'UXTU Mini' -or $link.Folder -ne 'ProgramMenuFolder' -or
         $link.Target -ne 'Mini' -or $link.Working -ne 'INSTALLFOLDER' -or $link.Args -or
-        $components[$link.Component].KeyPath -ne $installed['UXTU Mini.exe']) {
+        $components[$link.Component].KeyPath -ne $installed['MiniLauncher.exe']) {
         throw 'Invalid advertised Start menu shortcut or target.'
     }
     $features = @(Read-MiniRows 'SELECT `Feature_`, `Component_` FROM `FeatureComponents`' 'Id','Component' |
         Where-Object { $_.Id -eq $link.Target } | ForEach-Object { $_.Component })
     if ($features -notcontains $link.Component) { throw 'Shortcut component missing from Mini feature.' }
+    $shortcutProperties = @(Read-MiniRows 'SELECT `Shortcut_`, `PropertyKey`, `PropVariantValue` FROM `MsiShortcutProperty`' 'Link','Key','Value')
+    if ($shortcutProperties.Count -ne 1 -or $shortcutProperties[0].Link -ne $link.Id -or
+        $shortcutProperties[0].Key -cne 'System.AppUserModel.ID' -or
+        $shortcutProperties[0].Value -cne 'UXTUMini.Desktop') {
+        throw 'Start shortcut must use the same AppUserModelID as Mini and the launcher.'
+    }
+    Write-Output 'PASS MSI Start shortcut points to MiniLauncher.exe and shares the app taskbar identity.'
 
     if ($ExtractedFiles) {
         # The build may have already exported cabinet members to their File

@@ -13,9 +13,7 @@ namespace UxtuMini;
 
 public partial class App : Application
 {
-    private Mutex? instance;
-    private EventWaitHandle? activate;
-    private RegisteredWaitHandle? listener;
+    private WindowActivation? activation;
     private EventWaitHandle? maintenance;
     private RegisteredWaitHandle? maintenanceListener;
 
@@ -23,6 +21,7 @@ public partial class App : Application
 
     protected override void OnStartup(StartupEventArgs e)
     {
+        TaskbarIdentity.Apply();
         base.OnStartup(e);
         if (!SupportsWindows(Environment.OSVersion.Version))
         {
@@ -31,27 +30,20 @@ public partial class App : Application
             return;
         }
         bool startup = e.Args.SequenceEqual(new[] { "--startup" });
-        string name = @"Local\UXTUMini." + PrivateStore.UserSid;
-        activate = new EventWaitHandle(false, EventResetMode.AutoReset, name + ".Show");
-        instance = new Mutex(true, name, out bool first);
-        if (!first)
-        {
-            // A repeated logon trigger must not pop up an already hidden instance.
-            if (!startup) activate.Set();
-            instance.Dispose();
-            instance = null;
-            Shutdown();
-            return;
-        }
-
+        string sid = PrivateStore.UserSid;
         try
         {
+            activation = WindowActivation.Start(sid, new SecurityIdentifier(sid), startup);
+            if (activation == null)
+            {
+                Shutdown();
+                return;
+            }
             var prefs = Preferences.Load();
             Theme.Apply(prefs.Theme, prefs.ColorVibe);
             var main = new MainWindow(prefs, startup);
             MainWindow = main;
-            listener = ThreadPool.RegisterWaitForSingleObject(activate, (_, _) =>
-                Dispatcher.BeginInvoke(new Action(main.Open)), null, Timeout.Infinite, false);
+            activation.Attach(main);
             ListenForMaintenance(main);
             main.Start();
         }
@@ -99,10 +91,7 @@ public partial class App : Application
     {
         maintenanceListener?.Unregister(null);
         maintenance?.Dispose();
-        listener?.Unregister(null);
-        activate?.Dispose();
-        instance?.ReleaseMutex();
-        instance?.Dispose();
+        activation?.Dispose();
         base.OnExit(e);
     }
 }

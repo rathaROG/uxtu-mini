@@ -48,6 +48,11 @@ try {
     $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
     $env:DOTNET_GENERATE_ASPNET_CERTIFICATE = 'false'
     $env:DOTNET_NOLOGO = '1'
+    # The temporary project normally lives outside the repository. Use Mini's
+    # SDK selection for the comparison, preserving .NET 9 for the baseline alone.
+    if (!$ReferenceOnly) {
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\..\global.json') -Destination $lab
+    }
     $sdk = dotnet --version
     $major = ($sdk | Select-Object -Last 1).Split('.')[0]
     if ($LASTEXITCODE -ne 0 -or $major -notin '9','10') { throw 'Use the .NET 9 or 10 SDK.' }

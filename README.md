@@ -31,7 +31,7 @@ Check [GitHub Releases](https://github.com/rathaROG/uxtu-mini/releases) for the 
 
 Mini supports **Windows 11 x64**. Windows 10 x64 support is experimental and requires build 17763 or later.
 
-[Install or upgrade](USER-GUIDE.md#install-and-start) · [See what the overlay measures](USER-GUIDE.md#game-overlay)
+[Install or upgrade](USER-GUIDE.md#install-and-start) · [Reopen Mini from Start](USER-GUIDE.md#reopen-mini-from-start) · [See what the overlay measures](USER-GUIDE.md#game-overlay)
 
 ## CPU controls
 

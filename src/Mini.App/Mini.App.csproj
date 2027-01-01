@@ -14,6 +14,8 @@
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="..\Mini.Launcher\WindowInstance.cs" Link="Platform\WindowInstance.cs" />
+    <Compile Include="..\Mini.Launcher\TaskbarIdentity.cs" Link="Platform\TaskbarIdentity.cs" />
     <ProjectReference Include="..\Mini.Core\Mini.Core.csproj" />
     <PackageReference Include="LibreHardwareMonitorLib" Version="0.9.6" />
     <!-- Real-time provider sessions need the managed library. Its build props also

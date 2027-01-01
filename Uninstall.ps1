@@ -114,16 +114,18 @@ if (-not $seen.ContainsKey($exe)) {
 
 Invoke-MiniMaintenance 'stop'
 
-$programs = [Environment]::GetFolderPath('CommonPrograms')
-$shortcut = Join-Path $programs 'UXTU Mini.lnk'
-if ($record.ShortcutSHA256 -and (Test-Path -LiteralPath $shortcut -PathType Leaf)) {
+function Remove-MiniStartShortcut([string]$programs, [string]$folder, [string]$expectedHash) {
+    $shortcut = Join-Path $programs 'UXTU Mini.lnk'
+    if (-not $expectedHash -or -not (Test-Path -LiteralPath $shortcut -PathType Leaf)) { return }
     Assert-MiniRegularPath $programs
     Assert-MiniRegularPath $shortcut
-    if ((Get-FileHash -LiteralPath $shortcut -Algorithm SHA256).Hash -eq $record.ShortcutSHA256) {
+    if ((Get-FileHash -LiteralPath $shortcut -Algorithm SHA256).Hash -eq $expectedHash) {
         $link = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut)
-        if ($link.TargetPath -eq $exe -and -not $link.Arguments) { Remove-Item -LiteralPath $shortcut }
+        $targets = (Join-Path $folder 'UXTU Mini.exe'), (Join-Path $folder 'MiniLauncher.exe')
+        if ($link.TargetPath -in $targets -and -not $link.Arguments) { Remove-Item -LiteralPath $shortcut }
     }
 }
+Remove-MiniStartShortcut ([Environment]::GetFolderPath('CommonPrograms')) $folder $record.ShortcutSHA256
 
 foreach ($path in $files.Keys) { Remove-Item -LiteralPath $path -Force }
 Remove-Item -LiteralPath $marker

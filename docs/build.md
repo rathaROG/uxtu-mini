@@ -4,7 +4,7 @@ Run the commands below from the Mini repository root in 64-bit PowerShell 5.1 or
 
 ## Start with the local suites
 
-Use the x64 .NET 10 SDK and Windows Desktop Runtime. [global.json](../global.json) requests a stable SDK from 10.0.100 through the latest installed 10.0 feature band. The WPF projects target `net10.0-windows10.0.22621.0` and set `SupportedOSPlatformVersion` to Windows build 17763. The maintenance tests use Windows' .NET Framework compiler at `%SystemRoot%\Microsoft.NET\Framework64\v4.0.30319\csc.exe`.
+Use the x64 .NET 10 SDK and Windows Desktop Runtime. [global.json](../global.json) requests a stable SDK from 10.0.100 through the latest installed 10.0 feature band. The WPF projects and [launcher](../src/Mini.Launcher/Mini.Launcher.csproj) target `net10.0-windows10.0.22621.0` and set `SupportedOSPlatformVersion` to Windows build 17763. The maintenance tests use Windows' .NET Framework compiler at `%SystemRoot%\Microsoft.NET\Framework64\v4.0.30319\csc.exe`.
 
 ```powershell
 dotnet --version
@@ -16,12 +16,14 @@ dotnet --list-runtimes
 
 | Check | What to inspect |
 | --- | --- |
-| [Application dependencies](../tests/packaging/Test-MiniDependencies.ps1) | Checks Release output and each publish directory for the four managed TraceEvent assemblies. Rejects unwanted DLLs anywhere in the output or the runtime dependency manifest. |
+| [Application dependencies](../tests/packaging/Test-MiniDependencies.ps1) | Checks both execution levels and the four managed TraceEvent assemblies in Release output and each publish directory. Rejects embedded PDB paths in Mini’s three assemblies and unwanted DLLs in the output or runtime dependency manifest. |
+| [Start launcher](../tests/Mini.UiTests/LauncherCases.cs) | Runs in `Mini.UiTests`. Tests the launch target, cancellation, event permissions, duplicate logon, restoring an offscreen WPF window, and reopening during normal exit or installer maintenance. The suite also reads the process taskbar ID back from Windows. The tests use isolated event names and intercept new process requests. |
 | [Mini.Tests](../tests/Mini.Tests/Program.cs) | Simulated Intel registers, AMD firmware, CPU identification and write sessions. The generated `cpu-support-<version>.csv` lists software candidates. See [interpreting hardware results](hardware-results.md). |
 | [Mini.UiTests](../tests/Mini.UiTests/Program.cs) | WPF layout, simulated platform state, saved values, [Apply at sign-in](state.md#apply-at-sign-in), periodic reapply, reset, upgrade, shortcuts, frame timing and [overlay layout](overlay.md#change-and-verify). Inspect the output PNGs, including `home-edit-compact.png`, `home-split-compact.png`, `lunar-lake-signin-compact.png`, `pawnio-missing-compact.png`, `settings-summary-460.png`, `settings-expanded-460.png`, `reapply-options-on-460.png`, `reapply-options-paused-460.png`, `overlay-grouped.png`, `overlay-sample.png` and `overlay-display-controls-compact.png`. |
 | [Maintenance fixtures](../tests/packaging/MaintenanceTests.cs) | [Build-Maintenance.ps1](../packaging/Build-Maintenance.ps1) compiles the helper sources with a test entry point in `packaging\obj\maintenance-tests`. Tests use temporary directories, substitute tasks and child processes they create. |
+| [ZIP shortcuts](../tests/packaging/Test-ZipShortcut.ps1) | Exercises shortcut creation, upgrade and removal in a temporary folder with inert targets. Reads the saved taskbar ID through the Windows Shell and checks that custom links survive. |
 
-The tests are console executables. Running `dotnet test` alone misses these checks. A successful run demonstrates simulated behavior. It cannot verify live CPU changes, game compatibility, actual sign-in or a Windows Installer transaction.
+The tests use console executables and PowerShell scripts. Running `dotnet test` alone misses these checks. A successful run demonstrates simulated behavior. It cannot verify live CPU changes, game compatibility, actual sign-in, UAC prompts or a Windows Installer transaction.
 
 ### If the SDK is missing
 
@@ -46,10 +48,12 @@ With dependencies cached, use the local checkout as the only package source duri
 dotnet restore UxtuMini.slnx --locked-mode --source . -p:NuGetAudit=false
 dotnet build UxtuMini.slnx -c Release --no-restore
 $app = dotnet msbuild src/Mini.App/Mini.App.csproj -p:Configuration=Release -getProperty:TargetDir
-.\tests\packaging\Test-MiniDependencies.ps1 -AppDirectory $app
+$launcher = dotnet msbuild src/Mini.Launcher/Mini.Launcher.csproj -p:Configuration=Release -getProperty:TargetDir
+.\tests\packaging\Test-MiniDependencies.ps1 -AppDirectory $app -LauncherDirectory $launcher
 dotnet run --project tests/Mini.Tests -c Release --no-build
 dotnet run --project tests/Mini.UiTests -c Release --no-build -- "$PWD\artifacts\preview"
 .\packaging\Build-Maintenance.ps1 -Test -Destination packaging\obj\maintenance-tests
+.\tests\packaging\Test-ZipShortcut.ps1
 ```
 
 To regenerate the catalog separately, append `-- --support-catalog "$PWD\artifacts\preview\cpu-support.csv"` to the `Mini.Tests` line after creating its output directory. With no argument, `Mini.UiTests` runs without saving PNGs. For a lock mismatch, inspect the project files and corresponding `packages.lock.json` before changing dependencies.
@@ -63,13 +67,15 @@ The default build includes this step between the WPF and maintenance suites. It 
 .\tests\upstream\Test-UpstreamReference.ps1 -Upstream ..\Universal-x86-Tuning-Utility
 ```
 
-[The harness](../tests/upstream/Test-UpstreamReference.ps1) reads selected Git blobs at the pinned revision, builds a temporary console project with simulated transports and removes the temporary project afterward. It builds Mini.Core in Release. The temporary directory resolves its SDK separately, so check the SDK selected there if the harness rejects it. `-ReferenceOnly` on the harness runs the upstream baseline alone. Mini-specific support beyond that baseline needs its own local tests.
+[The harness](../tests/upstream/Test-UpstreamReference.ps1) reads selected Git blobs at the pinned revision, builds a temporary console project with simulated transports and removes the temporary project afterward. It builds Mini.Core in Release and copies Mini’s `global.json` into the temporary project so the comparison uses .NET 10 even with a newer SDK installed. The `-ReferenceOnly` option runs the upstream baseline alone using the .NET 9 or 10 SDK selected in the temporary directory. Mini-specific support beyond that baseline needs its own local tests.
 
 The harness extracts the CPU decoder and command tables between named declarations. When updating the pin, review those boundaries and the files compiled in full. Keep registry access, live CPU detection and driver calls out of the comparison. Run both modes and check the [hardware results](hardware-results.md#optional-reference-comparison). The original [26.4.0 source attribution](../THIRD-PARTY-NOTICES.md#universal-x86-tuning-utility) describes where Mini started.
 
 ## Build packages when requested
 
-Both WPF projects keep the Windows target and minimum build while disabling the unused WinRT projections. The [app project](../src/Mini.App/Mini.App.csproj) also excludes TraceEvent's NuGet build imports that copy native helpers for kernel trace processing and symbol lookup. Mini uses managed TraceEvent sessions with live Windows providers. If a dependency update reintroduces any [excluded DLL](../THIRD-PARTY-NOTICES.md#windows-components), check its purpose and redistribution terms before changing the test. Verify FPS capture in a real game when changing these dependencies.
+The [Release settings](../Directory.Build.props) disable debug symbols in Mini, its core library and its launcher. Publishing can reuse an existing build, so setting these options only during publish can leave a local debug file path inside an assembly. Debug builds still generate symbols.
+
+The WPF projects and launcher disable the unused WinRT projections. The [app project](../src/Mini.App/Mini.App.csproj) also excludes TraceEvent's NuGet build imports that copy native helpers for kernel trace processing and symbol lookup. Mini uses managed TraceEvent sessions with live Windows providers. If a dependency update reintroduces any [excluded DLL](../THIRD-PARTY-NOTICES.md#windows-components), check its purpose and redistribution terms before changing the test. Verify FPS capture in a real game when changing these dependencies.
 
 Choose one command. Both run the local suites first. Use a fresh output directory for each package set because existing same-name files are replaced and other files can remain. The checksum list covers only the packages generated by the selected mode. The default output is `artifacts/`. Relative overrides resolve from the calling PowerShell location. Intermediate `bin` and `obj` directories stay under their projects.
 
@@ -92,13 +98,22 @@ Packaging may restore additional runtime packs and [WiX SDK 5.0.2](../packaging/
 ## Maintain upgrade and cleanup behavior
 
 - [Mini.Setup.wxs](../packaging/Mini.Setup.wxs) installs per machine under `%ProgramFiles%\UXTU Mini`. It allows same-version replacement, blocks downgrades and recognizes the separate private MSI family through 0.4.0. Keep both upgrade identities and their tests intact. The UI defaults to **Upgrade** when it detects an existing installation or data. **Clean install** requires confirmation. Unattended cleanup uses `MINICLEAN=1`.
+- Both MSI and ZIP setup target the [Start launcher](state.md#opening-mini), a .NET 10 win-x64 executable installed beside `UXTU Mini.exe`. The build publishes both executables separately, checks that their shared runtime files match and includes only one copy. ZIP upgrades can retarget a verified, unmodified shortcut from the previous installation. They preserve customized shortcuts. The sign-in task continues to target the app directly.
 - [MiniProcess](../packaging/Maintenance/MiniProcess.cs) checks the executable path and signals Mini to exit, including a tray instance. Forced termination is limited to that verified process handle and waits for the CPU writer mutex. A timeout acquiring it fails maintenance.
 - [ZipUpgrade](../packaging/Maintenance/ZipUpgrade.cs) handles migration from a recognized `.uxtu-mini-install.json` inventory. It parks the previous directory as `UXTU Mini.previous-zip` for rollback. Finalization preserves modified or unrelated files under `UXTU Mini.saved-<guid>`. Use the MSI for MSI upgrades. ZIP setup has separate `-Upgrade` and `-CleanInstall` flags and a matching [Uninstall.ps1](../Uninstall.ps1).
 - Ordinary upgrades preserve data. Standalone uninstall and explicit clean install remove matching [sign-in tasks](../packaging/Maintenance/MiniTasks.cs) and [known Mini files](../packaging/Maintenance/MiniData.cs) across local profiles on fixed drives. The helper avoids reparse points, preserves unrelated files and retains an anonymous restart guard when needed. It leaves PawnIO and BIOS settings alone. For helper failures, check **Event Viewer → Windows Logs → Application → UXTU Mini Setup**, event **1001**, under **Details → EventData**. Check installed state before retrying since cleanup may fail after replacement.
+
+### Check the Start shortcut on Windows
+
+1. After a fresh install and again after upgrading an older build, verify that the installed Start shortcut targets `MiniLauncher.exe` without arguments and has `System.AppUserModel.ID` set to `UXTUMini.Desktop`. For ZIP upgrades, also check that a customized shortcut survives unchanged.
+2. With Mini fully exited and UAC prompts enabled, launch from Start. Check that the prompt comes to the foreground. Cancel it and confirm Mini stays closed. Try again, approve the prompt and check that one app runs and the launcher exits.
+3. Reopen from Start with Mini visible, minimized and hidden in the tray. Each time, confirm the same window returns without another prompt or a second app process. With sign-in startup enabled, verify that opening from Start after sign-in preserves the existing session and does not repeat the sign-in action.
+4. Pin Mini from Start. Check for one taskbar icon after launch and reopen from the tray using that pin. Unpin it, pin the open window instead and repeat. Neither new pin should ask for elevation while Mini is running. Replace any legacy pin that still launches the elevated executable directly.
+5. With monitoring active, choose **Exit Mini** and immediately reopen from Start. Approve the new prompt. Check that a single new instance opens after the old one exits and no sign-in action runs.
 
 ## Prepare a GitHub release
 
 1. **Check the source.** For an approved version change, synchronize [Directory.Build.props](../Directory.Build.props), the four-part [app manifest](../src/Mini.App/app.manifest), [user guide](../USER-GUIDE.md) including the checksum example, and [third-party notices](../THIRD-PARTY-NOTICES.md). Preserve historical [sign-in approval ranges](../src/Mini.App/Platform/SignInPlan.cs). Compare dependency and runtime versions with the notices.
 2. **Build from the reviewed commit.** Start with a clean checkout. Record `git rev-parse HEAD`. With the upstream checkout available, run `.\Build.ps1 -InstallerOnly -ArtifactsDirectory artifacts\release` in a fresh output directory. Review the suite results and the extracted MSI file checks. WiX may warn about same-version replacement because the installer deliberately supports it.
-3. **Check the candidate on Windows.** Try installation and upgrade, verify saved settings and confirm that the overlay shows live FPS in a game after leaving its sample preview. Check GPU selection, idle load and missing readings. Record which devices and scenarios were actually tested. Keep test logs and local file paths out of release assets.
+3. **Check the candidate on Windows.** Try installation and upgrade, [check the Start shortcut](#check-the-start-shortcut-on-windows), verify saved settings and confirm that the overlay shows live FPS in a game after leaving its sample preview. Check GPU selection, idle load and missing readings. Record which devices and scenarios were actually tested. Keep test logs and local file paths out of release assets.
 4. **Review the draft.** Match the tag, target commit, installer filename, release notes and source links to the build. Attach the MSI and its `SHA256SUMS-<version>.txt` together. If the commit changes, rebuild and replace both files. Verify uploaded hashes against the local copies and ensure users can reach the corresponding source and build instructions. Review the license and notices with the final payload before publishing.

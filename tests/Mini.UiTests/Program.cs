@@ -1,3 +1,5 @@
+extern alias MiniStart;
+
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
@@ -29,6 +31,13 @@ internal static class Program
     [STAThread]
     public static void Main(string[] args)
     {
+        // Check the process-local Shell identity before creating any windows.
+        // The installed MSI and ZIP shortcuts are checked separately.
+        Check(TaskbarIdentity.Id == "UXTUMini.Desktop" && TaskbarIdentity.Id == MiniStart::UxtuMini.TaskbarIdentity.Id,
+            "Both processes use the stable Start shortcut ID");
+        TaskbarIdentity.Apply();
+        Check(GetCurrentProcessExplicitAppUserModelID(out var id) == 0 && id == TaskbarIdentity.Id,
+            "The Windows shell reports Mini's explicit taskbar identity");
         output = args.FirstOrDefault();
         if (output != null) Directory.CreateDirectory(output);
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
@@ -44,6 +53,7 @@ internal static class Program
             "The API compatibility analyzer uses the Windows 10 minimum");
         Persistence();
         SessionHistory();
+        LauncherCases.Run();
         StartupWindows();
         DriverAndAmd();
         DriverNotice();
@@ -116,6 +126,9 @@ internal static class Program
 
     [DllImport("user32.dll")]
     private static extern bool IsWindowVisible(nint window);
+
+    [DllImport("shell32.dll", ExactSpelling = true)]
+    private static extern int GetCurrentProcessExplicitAppUserModelID([MarshalAs(UnmanagedType.LPWStr)] out string appId);
 
     // Exercise the real WPF window, dispatcher, chrome and Show/Hide sequence.
     // Windows stay off-screen. Tray registration and hardware are simulated.
@@ -364,6 +377,13 @@ internal static class Program
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
             Check(IsWindowVisible(handle) && shown == 2 && probes == 1 && adapter.Count == 0,
                 "Tray reopen reuses populated window without applying or probing again");
+            if (delayExplorer)
+            {
+                w.Close();
+                await LauncherCases.ReopenWindow(w);
+                Check(!exited && shown == 4 && probes == 1 && adapter.Count == 0,
+                    "Start reuses the sign-in window without probing or applying again");
+            }
             w.CloseChoice.SelectedIndex = 1;
             Check(prefs.CloseMode == "Exit", "Exit choice is saved");
             w.CloseChoice.SelectedIndex = 0;
@@ -386,15 +406,15 @@ internal static class Program
             }
         }
         finally { if (!exited) w.Exit(); }
+    }
 
-        static async Task Until(Func<bool> done)
+    internal static async Task Until(Func<bool> done)
+    {
+        long deadline = Environment.TickCount64 + 6000;
+        while (!done())
         {
-            long deadline = Environment.TickCount64 + 6000;
-            while (!done())
-            {
-                if (Environment.TickCount64 >= deadline) throw new TimeoutException("Timed out waiting for startup");
-                await Task.Delay(20);
-            }
+            if (Environment.TickCount64 >= deadline) throw new TimeoutException("Timed out waiting for startup");
+            await Task.Delay(20);
         }
     }
 

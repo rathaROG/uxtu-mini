@@ -105,6 +105,7 @@ public partial class MainWindow : Window
         Closed += (_, _) =>
         {
             closed = true;
+            if (!maintenanceRequested) ExitingNormally?.Invoke();
             CancelCountdown("Mini exited.");
             reapplyNotification.Close();
             if (!simulated && tray != null)
@@ -120,6 +121,7 @@ public partial class MainWindow : Window
     }
 
     internal bool TrayAvailable => tray?.IsRegistered == true;
+    internal event Action? ExitingNormally;
 
     // The installer listener runs on a worker. Veto new work immediately,
     // including an OK click returning from a nested confirmation message loop.

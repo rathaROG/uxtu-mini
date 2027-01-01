@@ -71,6 +71,18 @@ After an ordinary exit or an installer upgrade, `RefreshAsync` reads `SessionJou
 
 When Intel offset history is missing, Mini can offer exactly reproducible negative readbacks. Importing these requires explicit selection, a fresh matching probe and clean shutdown evidence. It stores the offsets without recording a dispatch. Reset prevents reimport of the old offsets.
 
+## Opening Mini
+
+The Start shortcut runs [MiniLauncher.exe](../src/Mini.Launcher/Program.cs) with the caller’s privileges (`asInvoker`). It signals a [show-only event](../src/Mini.App/Platform/WindowActivation.cs) for the [same Windows account and session](../src/Mini.Launcher/WindowInstance.cs), then exits. This can restore a tray window without another elevation prompt. The event carries no arguments or tuning commands.
+
+Both processes set the [same taskbar identity](../src/Mini.Launcher/TaskbarIdentity.cs) before showing any UI. MSI and ZIP setup set `System.AppUserModel.ID` to `UXTUMini.Desktop` on the Start shortcut. The stable [AppUserModelID](https://learn.microsoft.com/en-us/windows/win32/shell/appids) lets Windows associate a running window with its launcher shortcut, including after sign-in. Existing pins that target the elevated app directly may need to be replaced.
+
+Only the process that owns the instance mutex creates the auto-reset event. It ignores pre-existing events and grants the current user permission to signal the new event at medium integrity. The handler dispatches `MainWindow.Open` on the UI thread. The mutex and installer exit signal keep their original permissions. Foreground activation is best effort and restricted to a matching executable path in the current session.
+
+If the event is unavailable, the launcher requests normal Windows elevation for `UXTU Mini.exe` in its own directory. It forwards no arguments. The app still requires an administrator and enforces a single instance. The elevated sign-in task runs `UXTU Mini.exe --startup` directly.
+
+On a normal exit, Mini stops accepting show requests before it shuts down the overlay and releases the device. It keeps the instance mutex until cleanup finishes. A new manual launch can wait for that mutex while the previous window closes. Hiding in the tray keeps the listener active. During installer maintenance, the app keeps the listener and ignores show requests so that opening Start does not interrupt setup.
+
 ## One sign-in attempt
 
 1. [App.OnStartup](../src/Mini.App/App.xaml.cs) recognizes only the exact `--startup` argument list. A second manual launch opens the existing window for that user and desktop session. A duplicate startup launch exits quietly. [Tray](../src/Mini.App/Platform/Tray.cs) startup creates a window handle without showing the main window. If tray registration is still unavailable after 15 seconds, Mini waits for pending sign-in work and opens the window so it remains accessible.

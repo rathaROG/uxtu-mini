@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <AssemblyName>MiniLauncher</AssemblyName>
+    <TargetFramework>net10.0-windows10.0.22621.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
+    <IncludeWindowsSDKRefFrameworkReferences>false</IncludeWindowsSDKRefFrameworkReferences>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>..\Mini.App\Assets\Mini.ico</ApplicationIcon>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Resolve the same desktop runtime files as the adjacent WPF app.
+         The base runtime alone ships a different WindowsBase.dll facade. -->
+    <FrameworkReference Include="Microsoft.WindowsDesktop.App.WPF" />
+    <InternalsVisibleTo Include="Mini.UiTests" />
+  </ItemGroup>
+</Project>

@@ -185,13 +185,19 @@
     <StandardDirectory Id="ProgramMenuFolder"/>
     <Feature Id="Mini" Title="UXTU Mini" Level="1">
       <Component Directory="INSTALLFOLDER" Guid="*">
-        <File Source="$(PackageRoot)\app\UXTU Mini.exe" KeyPath="yes">
+        <File Source="$(PackageRoot)\app\UXTU Mini.exe" KeyPath="yes"/>
+      </Component>
+      <Component Directory="INSTALLFOLDER" Guid="*">
+        <File Source="$(PackageRoot)\app\MiniLauncher.exe" KeyPath="yes">
           <Shortcut Id="MiniShortcut" Directory="ProgramMenuFolder" Name="UXTU Mini" Advertise="yes"
-                    Icon="Mini.ico" WorkingDirectory="INSTALLFOLDER"/>
+                    Icon="Mini.ico" WorkingDirectory="INSTALLFOLDER">
+            <ShortcutProperty Key="System.AppUserModel.ID" Value="UXTUMini.Desktop"/>
+          </Shortcut>
         </File>
       </Component>
       <Files Directory="INSTALLFOLDER" Include="$(PackageRoot)\app\**">
         <Exclude Files="$(PackageRoot)\app\UXTU Mini.exe" />
+        <Exclude Files="$(PackageRoot)\app\MiniLauncher.exe" />
       </Files>
       <Files Directory="INSTALLFOLDER" Include="$(PackageRoot)\licenses\**" Subdirectory="licenses"/>
       <Component Directory="INSTALLFOLDER" Guid="*"><File Source="$(PackageRoot)\README.md"/></Component>

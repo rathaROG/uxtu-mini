@@ -2,6 +2,7 @@
   <Folder Name="/src/">
     <Project Path="src/Mini.App/Mini.App.csproj" />
     <Project Path="src/Mini.Core/Mini.Core.csproj" />
+    <Project Path="src/Mini.Launcher/Mini.Launcher.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Mini.Tests/Mini.Tests.csproj" />

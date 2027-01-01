@@ -9,4 +9,11 @@
     <Deterministic>true</Deterministic>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>
+  <!-- Publish can reuse a Release DLL. Match its symbol settings here so the
+       compiler never embeds a local PDB path in the packaged assemblies. -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Release' and
+      ('$(MSBuildProjectName)' == 'Mini.App' or '$(MSBuildProjectName)' == 'Mini.Core' or '$(MSBuildProjectName)' == 'Mini.Launcher')">
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+  </PropertyGroup>
 </Project>

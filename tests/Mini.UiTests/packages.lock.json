@@ -237,12 +237,15 @@
       "mini.core": {
         "type": "Project"
       },
+      "MiniLauncher": {
+        "type": "Project"
+      },
       "UXTU Mini": {
         "type": "Project",
         "dependencies": {
           "LibreHardwareMonitorLib": "[0.9.6, )",
           "Microsoft.Diagnostics.Tracing.TraceEvent": "[3.2.3, )",
-          "Mini.Core": "[0.1.0, )",
+          "Mini.Core": "[0.3.0, )",
           "System.Management": "[10.0.9, )"
         }
       }

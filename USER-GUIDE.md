@@ -10,9 +10,15 @@ UXTU Mini is a Windows x64 app for setting a CPU voltage offset and a maximum CP
 
 1. Use an administrator account on Windows 11 x64 or Windows 10 x64 build 17763 or later. Windows 10 support is experimental. Run `winver` to check your build.
 2. [Verify the installer](#verify-the-installer) and run `UXTU-Mini-0.3.0-win-x64.msi`. The unsigned installer includes the .NET runtime and installs Mini in `%ProgramFiles%\UXTU Mini`. Only run a copy you trust.
-3. Open **UXTU Mini** from Start and approve the elevation prompt. CPU tuning and sign-in startup require the installed copy.
+3. Open **UXTU Mini** from Start. Approve the Windows User Account Control (UAC) prompt if it appears. CPU tuning and sign-in startup require the installed copy.
 4. CPU tuning needs [PawnIO](https://pawnio.eu/). Mini shows **Open PawnIO homepage** and **Check again** on the main page if PawnIO is missing or installed but inactive. Install the driver separately if needed, then choose **Check again**. The notice disappears when Mini can open the driver. If access is denied or unavailable, Mini offers a recheck without the link.
 5. Exit other tuning tools before using CPU controls. Mini checks for conflicts with tools such as full UXTU, AMD Ryzen Master and the Intel XTU service. After resolving a conflict, choose **Settings → Check again**.
+
+### Reopen Mini from Start
+
+With the new Start launcher, choose **UXTU Mini** in Start or use its taskbar pin to bring back the same window without another UAC prompt, even from the tray. This works in the same Windows account and session. If Mini has exited, is shutting down or cannot be reached, Windows requests elevation as usual.
+
+The published 0.3.0 installer opens `UXTU Mini.exe` directly. After upgrading to a build with `MiniLauncher.exe`, unpin any old shortcut that still prompts or opens a second taskbar icon. Find **UXTU Mini** in Start, right-click it and choose **Pin to taskbar**.
 
 ### Verify the installer
 

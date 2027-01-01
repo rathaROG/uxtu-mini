@@ -14,7 +14,8 @@ Set-StrictMode -Version Latest
 # changing to the repository. The chosen folder may not exist yet.
 $outputPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ArtifactsDirectory)
 $artifacts = [IO.Directory]::CreateDirectory($outputPath).FullName
-$version = ([xml](Get-Content -LiteralPath (Join-Path $PSScriptRoot 'Directory.Build.props') -Raw)).Project.PropertyGroup.Version
+$props = [xml](Get-Content -LiteralPath (Join-Path $PSScriptRoot 'Directory.Build.props') -Raw)
+$version = $props.SelectSingleNode('/Project/PropertyGroup/Version').InnerText
 $packageBase = "UXTU-Mini-$version-win-x64"
 function Invoke-MiniDotnet {
     & dotnet @args
@@ -33,6 +34,7 @@ function Test-MiniArchive([string] $zip, [bool] $bundled) {
         }
         foreach ($name in 'app-files.json','MiniMaintenance.exe','MiniMaintenance.sha256','README.md','Install.ps1','Uninstall.ps1','LICENSE','THIRD-PARTY-NOTICES.md',
             'app/UXTU Mini.exe','app/UXTU Mini.dll','app/UXTU Mini.runtimeconfig.json','app/UXTU Mini.deps.json',
+            'app/MiniLauncher.exe','app/MiniLauncher.dll','app/MiniLauncher.runtimeconfig.json','app/MiniLauncher.deps.json',
             'app/Assets/Intel/PawnIO/IntelMSR.bin','app/Assets/AMD/PawnIO/RyzenSMU.bin') {
             if (!$contents.ContainsKey($name)) { throw "Missing $name" }
         }
@@ -86,7 +88,22 @@ function New-MiniPackage([bool] $bundled) {
     $zip = Join-Path $stage.FullName "$base.zip"
     try {
         $bundle = $bundled.ToString().ToLowerInvariant()
-        Invoke-MiniDotnet publish src/Mini.App/Mini.App.csproj -c Release --self-contained $bundle -o $app '-p:RestoreLockedMode=true' '-p:DebugType=None' '-p:DebugSymbols=false'
+        $publish = @('-c','Release','--self-contained',$bundle,'-p:RestoreLockedMode=true','-p:DebugType=None','-p:DebugSymbols=false')
+        Invoke-MiniDotnet publish src/Mini.App/Mini.App.csproj @publish -o $app
+        # Share the app runtime. Publishing separately prevents a second publish
+        # from replacing a runtime file or adding an unchecked dependency.
+        $launcher = Join-Path $stage.FullName 'launcher'
+        Invoke-MiniDotnet publish src/Mini.Launcher/Mini.Launcher.csproj @publish -o $launcher
+        foreach ($file in Get-ChildItem -LiteralPath $launcher -File -Recurse) {
+            $relative = $file.FullName.Substring($launcher.Length + 1)
+            $target = Join-Path $app $relative
+            if ($relative -in 'MiniLauncher.exe','MiniLauncher.dll','MiniLauncher.runtimeconfig.json','MiniLauncher.deps.json') {
+                [IO.File]::Copy($file.FullName, $target, $false)
+            } elseif (!(Test-Path -LiteralPath $target -PathType Leaf) -or
+                (Get-FileHash -LiteralPath $target).Hash -ne (Get-FileHash -LiteralPath $file.FullName).Hash) {
+                throw "Launcher dependency does not match app payload: $relative"
+            }
+        }
         & .\tests\packaging\Test-MiniDependencies.ps1 -AppDirectory $app
         # The repository overview links to source-only screenshots and guides.
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'USER-GUIDE.md') -Destination (Join-Path $folder 'README.md')
@@ -123,7 +140,8 @@ try {
     Invoke-MiniDotnet restore UxtuMini.slnx --locked-mode
     Invoke-MiniDotnet build UxtuMini.slnx -c Release --no-restore
     $appOutput = Invoke-MiniDotnet msbuild src/Mini.App/Mini.App.csproj '-p:Configuration=Release' '-getProperty:TargetDir'
-    & .\tests\packaging\Test-MiniDependencies.ps1 -AppDirectory $appOutput
+    $launcherOutput = Invoke-MiniDotnet msbuild src/Mini.Launcher/Mini.Launcher.csproj '-p:Configuration=Release' '-getProperty:TargetDir'
+    & .\tests\packaging\Test-MiniDependencies.ps1 -AppDirectory $appOutput -LauncherDirectory $launcherOutput
     Invoke-MiniDotnet run --project tests/Mini.Tests -c Release --no-build -- --support-catalog (Join-Path $artifacts "cpu-support-$version.csv")
     Invoke-MiniDotnet run --project tests/Mini.UiTests -c Release --no-build -- $artifacts
     if ($SkipUpstream) {
@@ -132,6 +150,7 @@ try {
         & .\tests\upstream\Test-UpstreamReference.ps1 -Upstream $Upstream
     }
     & .\packaging\Build-Maintenance.ps1 -Destination (Join-Path $PSScriptRoot 'packaging\obj\maintenance-tests') -Test
+    & .\tests\packaging\Test-ZipShortcut.ps1
     if ($Package -or $InstallerOnly) {
         Add-Type -AssemblyName System.IO.Compression.FileSystem
         foreach ($item in 'Install.ps1','Uninstall.ps1') {
