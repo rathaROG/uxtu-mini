@@ -199,7 +199,7 @@ The overlay follows the active window’s monitor. When the window covers the en
 
 Press **Esc** to return to the main page from Settings or Game overlay. When recording a shortcut, the first **Esc** cancels recording.
 
-Drag a window edge to resize Mini. Home, Game overlay and Settings keep the same height as you switch between them. Scroll within a page to see more controls.
+Mini opens at 460 × 680 logical pixels. Drag a window edge to resize it down to 460 × 560. On shorter screens, Mini reduces the height as needed to fit the available space. Home, Game overlay and Settings keep the height you choose as you switch pages. Scroll within a page to reach more controls.
 
 **Theme** defaults to **System**, with **Light** and **Dark** overrides. **Accent color** offers Mint Aura (default), Ice Cool and Frost Nova. The overlay uses the selected accent for FPS and graphs.
 

@@ -23,6 +23,8 @@ dotnet --list-runtimes
 | [Maintenance fixtures](../tests/packaging/MaintenanceTests.cs) | [Build-Maintenance.ps1](../packaging/Build-Maintenance.ps1) compiles the helper sources with a test entry point in `packaging\obj\maintenance-tests`. Tests use temporary directories, substitute tasks and child processes they create. |
 | [ZIP shortcuts](../tests/packaging/Test-ZipShortcut.ps1) | Exercises shortcut creation, upgrade and removal in a temporary folder with inert targets. Reads the saved taskbar ID through the Windows Shell and checks that custom links survive. |
 
+For window sizing, compare `home-ready-compact.png` (460 × 680) with `home-window-560.png` (460 × 560). Check `reapply-options-minimum-top.png` and `reapply-options-minimum-bottom.png` for a fixed footer while scrolling. Inspect `overlay-window-560.png`, `settings-window-680.png` and `settings-expanded-576.png` for the minimum height, default height and wider layout respectively.
+
 The tests use console executables and PowerShell scripts. Running `dotnet test` alone misses these checks. A successful run demonstrates simulated behavior. It cannot verify live CPU changes, game compatibility, actual sign-in, UAC prompts or a Windows Installer transaction.
 
 ### If the SDK is missing

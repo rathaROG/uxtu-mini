@@ -49,7 +49,8 @@ public partial class MainWindow
         UnavailableNote.Visibility = ShowIf(!string.IsNullOrWhiteSpace(UnavailableNote.Text));
     }
 
-    public const double DefaultHeight = 740;
+    public const double DefaultHeight = 680;
+    public const double MinimumHeight = 560;
 
     // Pages scroll within the user's window. Only display constraints can
     // change its height when showing, restoring or moving between monitors.
@@ -71,7 +72,7 @@ public partial class MainWindow
     {
         double start = work.Top / scale, end = work.Bottom / scale;
         double available = Math.Floor((work.Bottom - work.Top) / scale);
-        double minimum = Math.Min(DefaultHeight, available);
+        double minimum = Math.Min(MinimumHeight, available);
         double height = Math.Clamp(desiredHeight, minimum, available);
         return (Math.Clamp(top, start, Math.Max(start, end - height)), height, minimum);
     }

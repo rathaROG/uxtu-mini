@@ -64,6 +64,7 @@ internal static class ReapplyOptionsCases
             SelectInterval(3, 30);
             SelectInterval(4, 60);
             Layout(w, true, "on");
+            MinimumHeight(w);
             Persistence(prefs);
             w.ReapplySwitch.IsChecked = false;
             Click(w.ReapplySwitch);
@@ -164,6 +165,39 @@ internal static class ReapplyOptionsCases
         finally { File.Delete(file); }
     }
 
+    private static void MinimumHeight(MainWindow w)
+    {
+        double height = w.Height, offset = w.Home.VerticalOffset;
+        var size = w.Surface.RenderSize;
+        double Top(FrameworkElement element) => element.TranslatePoint(new Point(), w.Surface).Y;
+        try
+        {
+            w.Height = w.MinHeight;
+            Draw(w, "reapply-options-minimum-top", width: 460);
+            double footer = Top(w.Footer);
+            Check(w.Height == 560 && w.Home.ScrollableHeight > 0 && w.Home.ScrollableWidth == 0 &&
+                Top(w.ReapplySeconds) + w.ReapplySeconds.ActualHeight > footer,
+                "At minimum height the expanded options scroll vertically above the footer");
+
+            w.Home.ScrollToEnd();
+            w.Surface.UpdateLayout();
+            Draw(w, "reapply-options-minimum-bottom", width: 460);
+            Check(w.Home.VerticalOffset > offset && w.ReapplySeconds.IsEnabled &&
+                Top(w.ReapplyInterval) >= Top(w.Home) && Top(w.ReapplyInterval) + w.ReapplyInterval.ActualHeight <= footer &&
+                w.Height == 560 && w.Footer.Visibility == Visibility.Visible && Top(w.Footer) == footer &&
+                footer + w.Footer.ActualHeight <= w.Surface.ActualHeight + 1,
+                "Scrolling reveals the entire interval row without moving the footer or growing the window");
+        }
+        finally
+        {
+            w.Height = height;
+            w.Home.ScrollToVerticalOffset(offset);
+            w.Surface.Measure(size);
+            w.Surface.Arrange(new Rect(size));
+            w.Surface.UpdateLayout();
+        }
+    }
+
     private static void Layout(MainWindow w, bool enabled, string state)
     {
         double Left(FrameworkElement element) => element.TranslatePoint(new Point(), w.Surface).X;
@@ -206,9 +240,9 @@ internal static class ReapplyOptionsCases
             Check(AutomationProperties.GetName(w.ShowSkipReminder) == "Show reminder" &&
                 AutomationProperties.GetHelpText(w.ShowSkipReminder).Contains("Hold Shift") &&
                 w.ReapplySecondsLabel is { Text: "Reapply every", Visibility: Visibility.Visible, ActualWidth: > 0 } &&
-                w.Home.ScrollableHeight == 0 && w.Home.ScrollableWidth == 0 &&
+                w.Height == 680 && w.Home.ScrollableHeight == 0 && w.Home.ScrollableWidth == 0 &&
                 Right(w.ReapplySecondsLabel) <= Left(w.ReapplySeconds) + 1,
-                $"{name}: the options fit on Home with room for the interval label");
+                $"{name}: the expanded options fit at the default height with room for the interval label");
             ComboBox interval = w.ReapplySeconds;
             string status = state == "default" ? "" : "Scheduled";
             Check(w.RepeatStatus.Text == status && AutomationProperties.GetItemStatus(interval) == status &&
