@@ -122,6 +122,66 @@ internal static class GpuReadingsCases
         Check(From(asleep, missing) && NoNumbers(asleep), "Missing and nonfinite samples do not become zero or iGPU data");
         var empty = Read(false);
         Check(empty.GpuId == null && empty.GpuName == null && NoNumbers(empty), "No available adapters clears GPU data");
+
+        foreach (float invalid in new[] { -1f, 100.1f, float.NaN, float.PositiveInfinity })
+        {
+            var bad = Card(HardwareType.GpuAmd, "5", "Invalid",
+                Sensor(SensorType.Load, "GPU Core", invalid), Sensor(SensorType.Load, "D3D 3D", -2),
+                Sensor(SensorType.Temperature, "GPU Core", 0), Sensor(SensorType.Temperature, "Core", 150),
+                Sensor(SensorType.Power, "GPU Package", -1), Sensor(SensorType.Clock, "GPU Core", 0),
+                Sensor(SensorType.SmallData, "GPU Memory Used", -1), Sensor(SensorType.SmallData, "GPU Memory Total", -1));
+            Check(From(Read(false, bad, idle), idle) && From(Read(true, bad, idle), idle),
+                $"Reject {invalid}% load before ranking adapters, including against idle");
+            Check(NoNumbers(Read(false, bad)), $"Invalid samples including {invalid}% load stay missing");
+        }
+
+        var recovered = Card(HardwareType.GpuIntel, "6", "Fallbacks",
+            Sensor(SensorType.Load, "GPU Core", 101), Sensor(SensorType.Load, "D3D 3D", 100),
+            Sensor(SensorType.Temperature, "GPU Core", -1), Sensor(SensorType.Temperature, "Core", 63),
+            Sensor(SensorType.Clock, "GPU Core", -1), Sensor(SensorType.Clock, "Core", 1150),
+            Sensor(SensorType.Power, "GPU Package", float.PositiveInfinity), Sensor(SensorType.Power, "GPU Total", 42));
+        var valid = Read(false, integrated, recovered);
+        Check(From(valid, recovered) && valid[Metric.GpuLoad] == 100 && valid[Metric.GpuTemperature] == 63 &&
+            valid[Metric.GpuClock] == 1150 && valid[Metric.GpuPower] == 42,
+            "Valid fallback sensors on one adapter supply both ranking and display");
+        var radeon = Card(HardwareType.GpuAmd, "7", "Radeon",
+            Sensor(SensorType.Temperature, "GPU Hot Spot", 94), Sensor(SensorType.Power, "GPU PPT", 20));
+        var amd = Read(false, cpu, radeon);
+        Check(amd[Metric.GpuPower] == 20 && amd[Metric.GpuTemperature] == null,
+            "Use Radeon PPT watts without reporting hotspot or CPU temperature as GPU core");
+        var nvidia = Card(HardwareType.GpuNvidia, "8", "NVIDIA",
+            Sensor(SensorType.Load, "GPU Board Power", 98), Sensor(SensorType.Power, "GPU Board Power", 52),
+            Sensor(SensorType.Temperature, "GPU", 67));
+        var board = Read(false, nvidia);
+        Check(board[Metric.GpuPower] == 52 && board[Metric.GpuLoad] == null && board[Metric.GpuTemperature] == 67,
+            "Require watt sensors for board power and keep board load separate");
+        var zero = Card(HardwareType.GpuIntel, "9", "Idle",
+            Sensor(SensorType.Power, "GPU Total", 24), Sensor(SensorType.Power, "GPU Package", 0),
+            Sensor(SensorType.Load, "D3D 3D", 99), Sensor(SensorType.Load, "GPU Core", 0));
+        var first = Read(false, zero);
+        Check(first[Metric.GpuPower] == 0 && first[Metric.GpuLoad] == 0 && From(Read(false, zero, busy), busy),
+            "Valid zero readings retain priority over nonzero alternatives");
+
+        foreach (string watts in new[] { "CPU PPT", "Package (SMU)", "CPU PPT (SMU)" })
+        {
+            var processor = Card(HardwareType.Cpu, "10", "CPU",
+                Sensor(SensorType.Power, "CPU Package", -1), Sensor(SensorType.Power, watts, 25),
+                Sensor(SensorType.Load, "CPU Total", 101), Sensor(SensorType.Load, "Total", 0),
+                Sensor(SensorType.Temperature, "Core (Tctl)", 0), Sensor(SensorType.Temperature, "Core (Tdie)", 60));
+            var readings = Read(false, processor, missing);
+            Check(readings[Metric.CpuPower] == 25 && readings[Metric.CpuLoad] == 0 &&
+                readings[Metric.CpuTemperature] == 60 && readings.CpuLabel == "Tdie" && NoNumbers(readings),
+                $"Use {watts} and Tdie fallbacks without borrowing CPU data for the GPU");
+        }
+        var priority = Card(HardwareType.Cpu, "11", "CPU",
+            Sensor(SensorType.Temperature, "Core (Tdie)", 60), Sensor(SensorType.Temperature, "CPU Package", 56),
+            Sensor(SensorType.Power, "CPU PPT", 28), Sensor(SensorType.Power, "CPU Package", 22),
+            Sensor(SensorType.Load, "CPU Total", -1));
+        var package = Read(false, priority);
+        Check(package[Metric.CpuTemperature] == 56 && package.CpuLabel == "Package" &&
+            package[Metric.CpuPower] == 22 && package[Metric.CpuLoad] == null, "Keep CPU package priority and reject negative load");
+        Check(SensorMonitor.ReadValues([], false, false, _ => false, () => 0)[Metric.CpuTemperature] == null,
+            "Reject invalid Intel package temperature fallback");
         return count;
     }
 }

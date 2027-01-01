@@ -152,7 +152,9 @@ Select at least one reading. **Reset readings** replaces your selection with the
 | GPU | GPU name, **Temperature**, Usage, Clock, Power, VRAM, Power graph |
 | System | RAM, Battery charge, Time left, Battery power |
 
-**Dedicated only** is off by default. Mini follows the busiest GPU by reported load. Turn it on to restrict selection to adapters Mini can identify as dedicated. All GPU readings refer to the same adapter. This affects monitoring only.
+**Dedicated only** is off by default. Mini follows the GPU with the highest valid load, from 0% to 100%. Turn on **Dedicated only** to consider only adapters Mini recognizes as dedicated. This affects monitoring only.
+
+All GPU readings come from the selected adapter. Mini tries alternative sensors on that adapter when a reading is missing or invalid. A dash means no usable reading was available. An idle GPU can still report 0% load or 0 W. Depending on the device, GPU power may describe the core, package or whole board.
 
 Frame statistics use Windows event tracing for the foreground process and can work without PawnIO.
 

@@ -164,13 +164,15 @@ internal sealed class SensorMonitor : IDisposable
         var cpu = hardware.Find(h => h.HardwareType == HardwareType.Cpu);
         var ram = hardware.Find(h => h.HardwareType == HardwareType.Memory);
         var pack = hardware.Find(h => h.HardwareType == HardwareType.Battery);
-        var gpu = hardware.Where(h => h.HardwareType is HardwareType.GpuNvidia or HardwareType.GpuAmd or HardwareType.GpuIntel)
+        // Rank and display the same validated sample. An idle card outranks missing load.
+        var (gpu, gpuLoad) = hardware.Where(h => h.HardwareType is HardwareType.GpuNvidia or HardwareType.GpuAmd or HardwareType.GpuIntel)
             .Where(h => !dedicatedOnly || isDedicated(h))
-            .OrderByDescending(h => Value(h, SensorType.Load, "GPU Core", "D3D 3D")).FirstOrDefault();
+            .Select(h => (Card: h, Load: Value(h, SensorType.Load, "GPU Core", "D3D 3D")))
+            .OrderByDescending(sample => sample.Load).FirstOrDefault();
 
         var (label, temperature) = Temperature(cpu?.Sensors ?? []);
         // Some new Intel models are still unknown to LHM 0.9.6.
-        if (temperature == null && packageTemperature?.Invoke() is int degrees)
+        if (temperature == null && packageTemperature?.Invoke() is int degrees and > 0 and < 150)
             (label, temperature) = ("Package", degrees);
         double? memoryUsed = Value(ram, SensorType.Data, "Memory Used");
         PowerStatus status = default;
@@ -189,13 +191,14 @@ internal sealed class SensorMonitor : IDisposable
             {
                 [Metric.CpuTemperature] = temperature,
                 [Metric.CpuLoad] = Value(cpu, SensorType.Load, "CPU Total", "Total"),
-                [Metric.CpuPower] = Value(cpu, SensorType.Power, "CPU Package", "Package"),
+                [Metric.CpuPower] = Value(cpu, SensorType.Power, "CPU Package", "Package", "CPU PPT", "Package (SMU)", "CPU PPT (SMU)"),
                 [Metric.CpuClock] = cpu?.Sensors.Where(s => s.SensorType == SensorType.Clock &&
                     s.Name.Contains("Core", StringComparison.OrdinalIgnoreCase) && s.Value is > 0 and < float.PositiveInfinity)
                     .Average(s => (double?)s.Value),
-                [Metric.GpuTemperature] = Value(gpu, SensorType.Temperature, "GPU Core", "Core"),
-                [Metric.GpuLoad] = Value(gpu, SensorType.Load, "GPU Core", "D3D 3D"),
-                [Metric.GpuPower] = Value(gpu, SensorType.Power, "GPU Package", "GPU Power", "GPU Core"),
+                [Metric.GpuTemperature] = Value(gpu, SensorType.Temperature, "GPU Core", "Core", "GPU", "GPU Temperature"),
+                [Metric.GpuLoad] = gpuLoad,
+                [Metric.GpuPower] = Value(gpu, SensorType.Power, "GPU Package", "GPU Power", "GPU Core",
+                    "GPU Board Power", "GPU Total", "GPU PPT"),
                 [Metric.GpuClock] = Value(gpu, SensorType.Clock, "GPU Core", "Core"),
                 [Metric.Vram] = Value(gpu, SensorType.SmallData, "GPU Memory Used", "D3D Dedicated Memory Used") / 1024,
                 [Metric.Memory] = memoryUsed,
@@ -213,6 +216,8 @@ internal sealed class SensorMonitor : IDisposable
         if (tctl != null) return ("Tctl", tctl.Value);
         var package = values.FirstOrDefault(s => s.Name is "CPU Package" or "Package");
         if (package != null) return ("Package", package.Value);
+        var die = values.FirstOrDefault(s => s.Name.Equals("Core (Tdie)", StringComparison.OrdinalIgnoreCase));
+        if (die != null) return ("Tdie", die.Value);
         double? hottest = values.Where(s => s.Name is "Core Max" || s.Name.StartsWith("CPU Core #", StringComparison.Ordinal)
                 || s.Name.StartsWith("Core #", StringComparison.Ordinal))
             .Where(s => !s.Name.Contains("Distance", StringComparison.OrdinalIgnoreCase))
@@ -223,11 +228,22 @@ internal sealed class SensorMonitor : IDisposable
     private static double? Value(IHardware? component, SensorType type, params string[] labels)
     {
         if (component == null) return null;
+        var sensors = component.Sensors;
         foreach (var label in labels)
-        foreach (var sensor in component.Sensors)
+        foreach (var sensor in sensors)
             if (sensor.SensorType == type && sensor.Name.Equals(label, StringComparison.OrdinalIgnoreCase)
-                && sensor.Value is float value && float.IsFinite(value)) return value;
+                && sensor.Value is float value && float.IsFinite(value) && Valid(value)) return value;
         return null;
+
+        // A bad first sensor must not hide a valid fallback on the same device.
+        bool Valid(float value) => type switch
+        {
+            SensorType.Load => value is >= 0 and <= 100,
+            SensorType.Temperature => value is > 0 and < 150,
+            SensorType.Clock => value > 0,
+            SensorType.Power when component.HardwareType == HardwareType.Battery => true, // Signed charge rate.
+            _ => value >= 0
+        };
     }
 
     private void Close()
