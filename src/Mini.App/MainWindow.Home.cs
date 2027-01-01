@@ -55,6 +55,9 @@ public partial class MainWindow
 
     private Size? resizeStart;
     private (int Left, int Top)? lastPosition;
+    private (RectPx Work, DpiScale Dpi)? fittedDisplay;
+    private bool fitting;
+    internal Func<IntPtr, RectPx?>? ScreenWorkArea { get; init; }
 
     private void InitializeWindowPlacement()
     {
@@ -115,19 +118,29 @@ public partial class MainWindow
     // change its size when showing, restoring or moving between monitors.
     private void FitWindowToScreen(bool moving = false)
     {
-        if (simulated || Stopping || !IsVisible || WindowState != WindowState.Normal ||
-            !MonitorBounds.TryGet(new WindowInteropHelper(this).Handle, out var screen)) return;
+        if (fitting || resizeStart.HasValue || Stopping || !IsVisible || WindowState != WindowState.Normal ||
+            ScreenWorkArea?.Invoke(new WindowInteropHelper(this).Handle) is not RectPx work) return;
         var dpi = VisualTreeHelper.GetDpi(this);
-        var work = screen.Work;
-        var x = FitAxis(work.Left, work.Right, dpi.DpiScaleX, Left, Width, MinimumWidth);
-        var y = FitAxis(work.Top, work.Bottom, dpi.DpiScaleY, Top, Height, MinimumHeight);
+        // A work-area limit is temporary. On a new display, start with the
+        // user's logical size instead of carrying over a previous reduction.
+        bool changed = !fittedDisplay.HasValue || !fittedDisplay.Value.Equals((work, dpi));
+        fittedDisplay = (work, dpi);
+        var x = FitAxis(work.Left, work.Right, dpi.DpiScaleX, Left,
+            changed ? prefs.WindowWidth ?? MinimumWidth : Width, MinimumWidth);
+        var y = FitAxis(work.Top, work.Bottom, dpi.DpiScaleY, Top,
+            changed ? prefs.WindowHeight ?? DefaultHeight : Height, MinimumHeight);
         if (moving && MinWidth == x.Minimum && MinHeight == y.Minimum && Height == y.Length && Width == x.Length) return;
-        if (MinWidth != x.Minimum) MinWidth = x.Minimum;
-        if (MinHeight != y.Minimum) MinHeight = y.Minimum;
-        if (Height != y.Length) Height = y.Length;
-        if (Width != x.Length) Width = x.Length;
-        if (double.IsFinite(Top) && y.Position != Top) Top = y.Position;
-        if (double.IsFinite(Left) && x.Position != Left) Left = x.Position;
+        fitting = true;
+        try
+        {
+            if (MinWidth != x.Minimum) MinWidth = x.Minimum;
+            if (MinHeight != y.Minimum) MinHeight = y.Minimum;
+            if (Height != y.Length) Height = y.Length;
+            if (Width != x.Length) Width = x.Length;
+            if (double.IsFinite(Top) && y.Position != Top) Top = y.Position;
+            if (double.IsFinite(Left) && x.Position != Left) Left = x.Position;
+        }
+        finally { fitting = false; }
     }
 
     // Work-area coordinates are physical pixels, including negative positions
@@ -135,10 +148,13 @@ public partial class MainWindow
     internal static (double Position, double Length, double Minimum) FitAxis(int first, int last,
         double scale, double position, double desired, double minimum)
     {
-        double start = first / scale, end = last / scale;
+        double start = first / scale;
         double available = Math.Floor((last - first) / scale);
         minimum = Math.Min(minimum, available);
         double length = Math.Clamp(desired, minimum, available);
-        return (Math.Clamp(position, start, Math.Max(start, end - length)), length, minimum);
+        // WPF rounds the origin and size independently. Reserve the full pixel
+        // when a fractional size would otherwise cross the work-area edge.
+        double latest = (last - Math.Ceiling(length * scale)) / scale;
+        return (Math.Clamp(position, start, Math.Max(start, latest)), length, minimum);
     }
 }

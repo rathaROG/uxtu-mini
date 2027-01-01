@@ -54,6 +54,7 @@ public partial class MainWindow : Window
         Func<string>? simulatedDeviceDetails = null, ResetServices? simulatedReset = null, Action? simulatedSave = null)
     {
         simulated = simulation != null;
+        ScreenWorkArea = simulated ? null : MonitorBounds.WorkArea;
         resetServices = simulated ? simulatedReset ?? ResetServices.Simulated : ResetServices.Windows;
         startupLaunch = startup;
         signInServices = simulated ? simulatedSignIn : SignInServices.Windows;
@@ -99,11 +100,7 @@ public partial class MainWindow : Window
             FitWindowToScreen();
             overlay.SetMainVisible(IsVisible && WindowState != WindowState.Minimized);
         };
-        IsVisibleChanged += (_, _) =>
-        {
-            FitWindowToScreen();
-            overlay.SetMainVisible(IsVisible && WindowState != WindowState.Minimized);
-        };
+        IsVisibleChanged += (_, _) => overlay.SetMainVisible(IsVisible && WindowState != WindowState.Minimized);
         LocationChanged += (_, _) => FitWindowToScreen(moving: true);
         DpiChanged += (_, _) => FitWindowToScreen();
         Closing += HandleClose;
@@ -168,7 +165,7 @@ public partial class MainWindow : Window
             StartServices();
             _ = CheckTrayAccessAsync(RunSignInAsync());
         }
-        else Show();
+        else ShowAndFit();
     }
 
     private void StartServices()
@@ -910,9 +907,16 @@ public partial class MainWindow : Window
     internal void Open()
     {
         if (Stopping) return;
+        ShowAndFit();
+        if (ShowActivated) Activate();
+    }
+
+    private void ShowAndFit()
+    {
         Show();
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
-        if (ShowActivated) Activate();
+        // On first launch IsVisibleChanged can precede native position restoration.
+        FitWindowToScreen();
     }
 
     private void HandleClose(object? sender, CancelEventArgs e)

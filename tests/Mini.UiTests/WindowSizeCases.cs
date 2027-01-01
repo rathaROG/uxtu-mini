@@ -30,12 +30,23 @@ internal static class WindowSizeCases
         ShowInTaskbar = false, ShowActivated = false, Opacity = 0
     };
 
+    // Exercise screen fitting with native windows, without activating them or accessing hardware.
+    private static MainWindow OnScreen(Preferences prefs, Action save, bool startup = false,
+        Func<nint, RectPx?>? workArea = null) => new(prefs, startup,
+        new CpuIdentity("GenuineIntel", 6, 94, 3, "Intel Core i7-6700HQ"), new IntelStub(), simulatedSave: save)
+    {
+        ScreenWorkArea = workArea ?? MonitorBounds.WorkArea,
+        ShowInTaskbar = false, ShowActivated = false, Opacity = 0, IsHitTestVisible = false
+    };
+
     internal static async Task Run()
     {
         string file = Path.GetTempFileName();
         try
         {
             await Position(file);
+            await ScreenFit();
+            await ChangeDisplay();
             File.WriteAllText(file, """{"Theme":"Dark","StartInTray":true}""");
             var prefs = Preferences.ReadFrom(file);
             int writes = 0;
@@ -147,24 +158,22 @@ internal static class WindowSizeCases
         const int keepSizeOrderAndFocus = 0x15;
         int writes = 0;
         var prefs = new Preferences { StartInTray = true };
-        // Let Mini choose its real startup location. Keep these windows transparent and inactive.
-        MainWindow OpenWindow(bool startup) => new(prefs, startup,
-            new CpuIdentity("GenuineIntel", 6, 94, 3, "Intel Core i7-6700HQ"), new IntelStub(),
-            simulatedSave: () => { AtomicFile.Write(file, prefs); writes++; })
-        {
-            ShowInTaskbar = false, ShowActivated = false, Opacity = 0, IsHitTestVisible = false
-        };
+        // Leave room for the exact drag offsets even on a short test display.
+        // ScreenFit checks the real work-area limits separately.
+        Check(MonitorBounds.TryGet(0, out var primary), "Locate the primary display for the drag");
+        var dragArea = new RectPx { Right = 5000, Bottom = 5000 };
+        MainWindow OpenWindow(bool startup) =>
+            OnScreen(prefs, () => { AtomicFile.Write(file, prefs); writes++; }, startup, _ => dragArea);
 
         var window = OpenWindow(false);
         RectPx moved;
         try
         {
             Check(window.WindowStartupLocation == WindowStartupLocation.CenterScreen, "First launch centers Mini");
-            window.Show();
+            window.Start();
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
             var handle = new WindowInteropHelper(window).Handle;
-            Check(MonitorBounds.TryGet(handle, out var screen), "Read the window's work area");
-            moved = new RectPx { Left = screen.Work.Left + 17, Top = screen.Work.Top + 29 };
+            moved = new RectPx { Left = primary.Work.Left + 17, Top = primary.Work.Top + 29 };
             SendMessage(handle, EnterSizeMove, 0, ref moved);
             Check(SetWindowPos(handle, 0, moved.Left, moved.Top, 0, 0, keepSizeOrderAndFocus),
                 "Move the transparent window without activating it");
@@ -207,7 +216,7 @@ internal static class WindowSizeCases
         var resized = OpenWindow(false);
         try
         {
-            resized.Show();
+            resized.Start();
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
             var handle = new WindowInteropHelper(resized).Handle;
             Check(GetWindowRect(handle, out var before) && before.Left == prefs.WindowLeft && before.Top == prefs.WindowTop,
@@ -225,18 +234,97 @@ internal static class WindowSizeCases
         }
         finally { resized.Exit(); }
         Check(writes == 3, "Closing maximized leaves the last normal position intact");
+    }
 
-        prefs = new Preferences { WindowLeft = -1000000, WindowTop = -1000000, WindowWidth = 544 };
-        var fallback = OpenWindow(false);
+    private static async Task ScreenFit()
+    {
+        Check(MainWindow.FitAxis(0, 3440, 1.25, 2435, 1142, 460) == (2012 / 1.25, 1142, 460) &&
+            MainWindow.FitAxis(0, 1380, 1.25, 836, 902, 560) == (252 / 1.25, 902, 560),
+            "At 125% scaling a half-pixel size cannot push the right or bottom edge out of view");
+        int writes = 0;
+        var prefs = new Preferences { WindowLeft = -1000000, WindowTop = -1000000, WindowWidth = 544 };
+        var fallback = OnScreen(prefs, () => writes++);
         try
         {
-            fallback.Show();
+            fallback.Start();
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
             Check(fallback.WindowStartupLocation == WindowStartupLocation.CenterScreen && fallback.Width == 544 &&
                 fallback.Left != prefs.WindowLeft && fallback.Top != prefs.WindowTop,
                 "A missing monitor falls back to centered placement at the saved size");
         }
         finally { fallback.Exit(); }
-        Check(writes == 3, "Temporary fallback placement does not replace the preferred position");
+        Check(writes == 0, "Temporary fallback placement does not replace the preferred position");
+
+        Check(MonitorBounds.TryGet(0, out var primary), "Locate the primary monitor");
+        var bounds = primary.Monitor;
+        var failures = new List<string>();
+        foreach (bool startup in new[] { false, true })
+        foreach (var (left, top) in new[] { (bounds.Right - 2, bounds.Bottom - 2), (bounds.Left - 1, bounds.Top - 1),
+            (bounds.Left - 1, primary.Work.Top + 20), (primary.Work.Left + 20, bounds.Top - 1) })
+        {
+            prefs = new Preferences { StartInTray = true, WindowLeft = left, WindowTop = top,
+                WindowWidth = 566, WindowHeight = 682 };
+            var edge = OnScreen(prefs, () => writes++, startup);
+            try
+            {
+                edge.Start();
+                if (startup) edge.Open();
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                var handle = new WindowInteropHelper(edge).Handle;
+                Check(GetWindowRect(handle, out var actual), "Read the relaunched window rectangle");
+                Check(MonitorBounds.TryGet(handle, out var display), "Read the destination monitor");
+                var work = display.Work;
+                if (edge.WindowStartupLocation != WindowStartupLocation.Manual ||
+                    actual.Left < work.Left || actual.Top < work.Top || actual.Right > work.Right || actual.Bottom > work.Bottom ||
+                    (left < bounds.Left && actual.Left != work.Left) || (top < bounds.Top && actual.Top != work.Top))
+                    failures.Add($"tray={startup} ({left},{top}) -> ({actual.Left},{actual.Top})–({actual.Right},{actual.Bottom})");
+            }
+            finally { edge.Exit(); }
+            Check(prefs.WindowLeft == left && prefs.WindowTop == top && writes == 0,
+                "Fitting an overlapping window preserves its saved position");
+        }
+        Check(failures.Count == 0, "Relaunch should fit partially visible windows to the work area: " + string.Join(", ", failures));
+    }
+
+    private static async Task ChangeDisplay()
+    {
+        RectPx workArea = new() { Right = 5000, Bottom = 5000 };
+        var prefs = new Preferences { WindowWidth = 720, WindowHeight = 840 };
+        var moving = OnScreen(prefs, () => { }, workArea: _ => workArea);
+        try
+        {
+            moving.Start();
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            var dpi = VisualTreeHelper.GetDpi(moving);
+            workArea.Right = (int)Math.Ceiling(640 * dpi.DpiScaleX);
+            workArea.Bottom = (int)Math.Ceiling(600 * dpi.DpiScaleY);
+            moving.Left = 10;
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            Check(Math.Abs(moving.Width - 640) <= 1 && Math.Abs(moving.Height - 600) <= 1,
+                "A smaller display temporarily limits both dimensions");
+            workArea = new RectPx { Right = 5000, Bottom = 5000 };
+            moving.Left = 100;
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            Check(Math.Abs(moving.Width - 720) <= 1 && Math.Abs(moving.Height - 840) <= 1,
+                $"Moving back should restore 720 × 840, got {moving.Width} × {moving.Height}");
+
+            workArea.Bottom = (int)Math.Ceiling(600 * dpi.DpiScaleY);
+            moving.Left = 10;
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            var handle = new WindowInteropHelper(moving).Handle;
+            var rect = new RectPx();
+            SendMessage(handle, EnterSizeMove, 0, ref rect);
+            SendMessage(handle, Sizing, RightEdge, ref rect);
+            moving.Width = 560;
+            SendMessage(handle, ExitSizeMove, 0, ref rect);
+            Check(prefs.WindowWidth == 560 && prefs.WindowHeight == 840 && Math.Abs(moving.Height - 600) <= 1,
+                "A manual width change on the shorter display preserves the preferred height");
+            workArea.Bottom = 5000;
+            moving.Left = 100;
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            Check(Math.Abs(moving.Width - 560) <= 1 && Math.Abs(moving.Height - 840) <= 1,
+                "Moving back combines the new width with the preferred height");
+        }
+        finally { moving.Exit(); }
     }
 }

@@ -23,9 +23,11 @@ Use the [user guide](../USER-GUIDE.md) for user steps and the [hardware guide](h
 
 The [main window](../src/Mini.App/MainWindow.Home.cs) defaults to 460 × 680 logical pixels with a minimum size of 460 × 560. Mini restores `WindowWidth` and `WindowHeight` from [preferences](../src/Mini.App/Platform/Storage.cs) before showing the window, including after a hidden sign-in launch. Missing or out-of-range dimensions use their defaults independently.
 
-Mini saves the dimensions that changed when a manual resize ends. Moving, maximizing, hiding or closing the window leaves the saved size intact. Mini fits the visible window to the current display’s work area, temporarily lowering the minimum if needed. Resizing only the width on a short screen preserves the preferred height for the next launch.
+Mini saves the dimensions that changed when a manual resize ends. Moving, maximizing, hiding or closing the window leaves the saved size intact. When the work area or display scale changes, Mini fits the preferred size to the new work area and temporarily lowers the minimum if needed. Moving back to a larger display restores the preferred dimensions, including the original height after a width-only resize.
 
-`WindowLeft` and `WindowTop` identify the normal window’s top-left corner in physical desktop pixels. Coordinates can be negative on secondary displays. Mini saves a move and resize together at the end of a drag and checks for other position changes on close. It restores the position when creating the native window, including for a hidden launch. If either coordinate is missing or the point falls outside all connected monitors, Mini keeps centered startup.
+`WindowLeft` and `WindowTop` identify the normal window’s top-left corner in physical desktop pixels. Coordinates can be negative on secondary displays. Mini saves a move and resize together at the end of a drag and checks for other position changes on close.
+
+When creating the native window, Mini [checks the whole saved rectangle](../src/Mini.App/Platform/MonitorBounds.cs) for overlap with a connected monitor. A missing coordinate or no overlap keeps centered startup. [Normal launch and tray restore](../src/Mini.App/MainWindow.xaml.cs) both fit the window inside the work area after `Show()` returns. The first visibility event can occur before Windows restores the saved coordinates.
 
 Switching pages, unlinking cache and expanding sign-in options preserve the current window size. Long pages scroll inside the window. Home keeps its footer visible. **Discard** is visible while edits are pending, including invalid edits. **Reset and restart…** lives under **Settings → CPU settings**.
 
