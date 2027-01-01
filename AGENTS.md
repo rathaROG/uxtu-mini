@@ -6,7 +6,7 @@ UXTU Mini is a standalone Windows x64 WPF project for personal use. It has two i
 
 1. Confirm `git rev-parse --show-toplevel` points to `uxtu-mini`. If the shell opens in `Universal-x86-Tuning-Utility`, the Mini checkout may be next door at `..\uxtu-mini`. The full project is an optional read-only reference. It is not a build dependency for standalone checks.
 2. Run `git status --short --branch` and `git log -3 --oneline`. Keep existing edits. The working tree and [version property](Directory.Build.props) describe the source. An MSI in `artifacts\` can predate recent changes even if the version matches.
-3. Read the [user guide](README.md) and follow the relevant links below. The repository is self-contained. No proposal, historical review file or earlier conversation is needed.
+3. Read the [user guide](USER-GUIDE.md) and follow the relevant links below. The repository is self-contained. No proposal, historical review file or earlier conversation is needed.
 4. Work locally. Keep version changes, package builds and commits for explicit requests. Do not push. Use simulated tests for verification. Leave the host’s hardware, firmware, drivers, startup tasks and Windows configuration untouched.
 
 ## Find the relevant code
@@ -41,4 +41,4 @@ Restore can access package feeds. For a cached, disconnected build use the [offl
 - Keep sign-in startup, sign-in approval, starting in the tray and showing the overlay at launch independent. Enabling **Apply at sign-in** can enable Windows startup. Pausing it stops repeats and leaves startup enabled. Count down only on the visible, unlocked desktop. Hiding the reminder preserves the ten-second window to hold Shift.
 - Keep UI controls shared and aligned. Use dynamic theme brushes. The three-column reading groups and display sliders must fit the compact width. Preserve field names, enum values and serialized defaults when evolving preferences.
 - Ordinary upgrades preserve state. Clean install and standalone uninstall have distinct cleanup behavior. Neither removes PawnIO. Reset only clears Mini’s CPU state and requests a restart.
-- Update the packaged README for user-visible changes and the corresponding source guide for implementation changes. See the [version and packaging checklist](docs/build.md#maintain-upgrade-and-cleanup-behavior) when preparing a release.
+- Keep [README.md](README.md) concise. Update [USER-GUIDE.md](USER-GUIDE.md) for user-visible changes and the corresponding source guide for implementation changes. Packages include the user guide as `README.md`. See the [version and packaging checklist](docs/build.md#maintain-upgrade-and-cleanup-behavior) when preparing a release.

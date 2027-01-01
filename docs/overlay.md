@@ -1,6 +1,6 @@
 # Game overlay internals
 
-See the [user guide](../README.md#game-overlay) for defaults, slider ranges and controls. The overlay is a separate, click-through WPF window. Mini can show it even when the CPU adapter offers monitoring only. No component needs to inject into a game.
+See the [user guide](../USER-GUIDE.md#game-overlay) for defaults, slider ranges and controls. The overlay is a separate, click-through WPF window. Mini can show it even when the CPU adapter offers monitoring only. No component needs to inject into a game.
 
 ## Follow an edit
 

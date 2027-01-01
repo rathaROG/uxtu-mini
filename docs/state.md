@@ -1,6 +1,6 @@
 # CPU settings, sign-in and recovery
 
-Use the [README](../README.md) for user steps and the [hardware guide](hardware.md) for CPU support. This guide follows the state a maintainer needs to trace a request.
+Use the [user guide](../USER-GUIDE.md) for user steps and the [hardware guide](hardware.md) for CPU support. This guide follows the state a maintainer needs to trace a request.
 
 **Four values can differ.** A draft is an unsent edit. A saved input is a remembered target. A readback is a hardware observation. A sign-in approval grants permission for specific targets and an optional repeat interval. Keep these separate when changing the editor, startup or storage code.
 
@@ -55,7 +55,7 @@ After an ordinary exit or an installer upgrade, `RefreshAsync` reads `SessionJou
 
 ## Apply at sign-in
 
-[MainWindow.SignIn](../src/Mini.App/MainWindow.SignIn.cs) manages the [Apply at sign-in switches](../README.md#apply-at-sign-in). [MainWindow.Repeat](../src/Mini.App/MainWindow.Repeat.cs) handles the reminder preference and **Reapply every** dropdown. [SignInPlan](../src/Mini.App/Platform/SignInPlan.cs) validates the selection against the protected record.
+[MainWindow.SignIn](../src/Mini.App/MainWindow.SignIn.cs) manages the [Apply at sign-in switches](../USER-GUIDE.md#apply-at-sign-in). [MainWindow.Repeat](../src/Mini.App/MainWindow.Repeat.cs) handles the reminder preference and **Reapply every** dropdown. [SignInPlan](../src/Mini.App/Platform/SignInPlan.cs) validates the selection against the protected record.
 
 | Action | Consequence |
 | --- | --- |
@@ -93,7 +93,7 @@ Every repeat goes through the same protected authorization, session, desktop, dr
 - Switching Intel **Link cache** cancels repeats and changes the draft immediately. The post-write refresh preserves that choice even if no offsets were edited, provided the same controls remain available and voltage needs no review.
 - Deferred ticks preserve the previous report and badges. The next interval runs the full checks again. An edit stops repeats. If the cancellation check vetoes dispatch and no command was sent, Mini keeps the previous report and hides only the edited field’s badge. If a command has gone out, Mini binds the actual result to the original values and preserves the draft. Pause, manual requests, confirmed Reset, recheck, suspend, shutdown and maintenance also cancel pending work.
 
-[MainWindow.Repeat](../src/Mini.App/MainWindow.Repeat.cs) shows a [one-word status](../README.md#change-or-stop-repeats) when an interval is selected. A collapsed sign-in panel keeps **Paused** or **Stopped** in its heading, including a paused one-time selection. [ReapplyNotification](../src/Mini.App/ReapplyNotification.xaml.cs) shows failures for three seconds without taking focus or intercepting clicks. It reuses one window and works independently of the game overlay. A successful popup normally suppresses the tray balloon. If approval is lost or a restart is required, [TrayFeedback](../src/Mini.App/Platform/Tray.cs) also queues one warning while Mini is hidden, even if an ordinary warning already appeared. Opening Mini resets that limit.
+[MainWindow.Repeat](../src/Mini.App/MainWindow.Repeat.cs) shows a [one-word status](../USER-GUIDE.md#change-or-stop-repeats) when an interval is selected. A collapsed sign-in panel keeps **Paused** or **Stopped** in its heading, including a paused one-time selection. [ReapplyNotification](../src/Mini.App/ReapplyNotification.xaml.cs) shows failures for three seconds without taking focus or intercepting clicks. It reuses one window and works independently of the game overlay. A successful popup normally suppresses the tray balloon. If approval is lost or a restart is required, [TrayFeedback](../src/Mini.App/Platform/Tray.cs) also queues one warning while Mini is hidden, even if an ordinary warning already appeared. Opening Mini resets that limit.
 
 ### Boot history and upgrades
 

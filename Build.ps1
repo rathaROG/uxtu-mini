@@ -86,7 +86,9 @@ function New-MiniPackage([bool] $bundled) {
     try {
         $bundle = $bundled.ToString().ToLowerInvariant()
         Invoke-MiniDotnet publish src/Mini.App/Mini.App.csproj -c Release --self-contained $bundle -o $app '-p:RestoreLockedMode=true' '-p:DebugType=None' '-p:DebugSymbols=false'
-        foreach ($item in 'Install.ps1','Uninstall.ps1','README.md','THIRD-PARTY-NOTICES.md','LICENSE','licenses') {
+        # The repository overview links to source-only screenshots and guides.
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'USER-GUIDE.md') -Destination (Join-Path $folder 'README.md')
+        foreach ($item in 'Install.ps1','Uninstall.ps1','THIRD-PARTY-NOTICES.md','LICENSE','licenses') {
             Copy-Item -LiteralPath (Join-Path $PSScriptRoot $item) -Destination $folder -Recurse
         }
         & .\packaging\Build-Maintenance.ps1 -Destination $folder
