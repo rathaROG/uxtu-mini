@@ -23,6 +23,7 @@ internal static class OverlayModeCases
         try
         {
             var handle = new WindowInteropHelper(owner).EnsureHandle();
+            TraceFailure(owner, Check);
             var options = new OverlayOptions
             {
                 Enabled = true, ShowOnStartup = true, DedicatedGpuOnly = true,
@@ -114,5 +115,67 @@ internal static class OverlayModeCases
         }
         finally { owner.Close(); }
         return checks;
+    }
+
+    private static void TraceFailure(Window owner, Action<bool, string> check)
+    {
+        int attempts = 0;
+        bool fail = true;
+        Action? beforeFlush = null;
+        CancellationToken capture = default;
+        var options = new OverlayOptions { Enabled = true, ShowOnStartup = true, RefreshMs = 5000 };
+        using var controller = new OverlayController(owner, options, true, "Demo CPU")
+        {
+            SimulatedTraceStart = token =>
+            {
+                attempts++;
+                capture = token;
+                if (fail) throw new InvalidOperationException("Simulated Windows trace failure");
+                beforeFlush?.Invoke();
+            }
+        };
+        var editor = (OverlayEditor)controller.CreateEditor();
+        controller.Start();
+        controller.SetMainVisible(true);
+        string? failure = controller.Error;
+        check(failure?.Contains("Frame data unavailable") == true && attempts == 1, "Live frame failure reaches Mini");
+        controller.SetEditorVisible(true);
+        check(controller.IsSample && capture.IsCancellationRequested && controller.Error == failure &&
+            editor.Feedback.Visibility == Visibility.Visible && editor.Feedback.Text == failure,
+            "The sample editor pauses the failed trace and shows the reason for the warning");
+        controller.SetOptions(options with { Readings = Metric.FrameGraph | Metric.GpuTemperature });
+        check(attempts == 1 && editor.Feedback.Text == failure, "Changing frame metrics in sample mode keeps the warning");
+        controller.SetEditorVisible(false);
+        controller.SetEditorVisible(true);
+        check(attempts == 2 && editor.Feedback.Text == failure, "Another failed start preserves the diagnosis");
+        fail = false;
+        beforeFlush = () => controller.SetEditorVisible(true);
+        controller.SetEditorVisible(false);
+        check(attempts == 3 && controller.IsSample && capture.IsCancellationRequested && editor.Feedback.Text == failure,
+            "A flush completing after cancellation cannot clear the last live failure");
+        beforeFlush = null;
+        controller.SetEditorVisible(false);
+        check(attempts == 4 && controller.Error == null && !capture.IsCancellationRequested &&
+            editor.Feedback.Visibility == Visibility.Collapsed, "Successful live capture clears the warning");
+        controller.SetEditorVisible(true);
+        check(capture.IsCancellationRequested && controller.Error == null, "A fresh preview has no stale failure");
+        fail = true;
+        controller.SetEditorVisible(false);
+        controller.SetEditorVisible(true);
+        controller.SetOptions(options with { Readings = Metric.GpuTemperature });
+        check(attempts == 5 && controller.Error == null && editor.Feedback.Visibility == Visibility.Collapsed,
+            "Removing all frame metrics while paused clears the warning");
+        controller.SetOptions(options);
+        check(attempts == 5 && controller.Error == null, "Selecting FPS in the editor waits for live mode");
+        controller.SetEditorVisible(false);
+        controller.SetEditorVisible(true);
+        controller.Toggle();
+        controller.Toggle();
+        check(attempts == 6 && controller.IsSample && controller.Error == null,
+            "Hiding the HUD while paused clears the failure before the next retry");
+        controller.SetEditorVisible(false);
+        controller.SetEnabled(false);
+        check(attempts == 7 && capture.IsCancellationRequested && controller.Error == null,
+            "Disabling the master switch clears live trace failures");
     }
 }

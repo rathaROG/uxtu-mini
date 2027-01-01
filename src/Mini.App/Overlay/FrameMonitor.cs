@@ -10,7 +10,7 @@ using UxtuMini.Platform;
 namespace UxtuMini.Overlay;
 
 /// <summary>One foreground process, one ETW consumer. No access to game memory or modules.</summary>
-internal sealed class FrameMonitor : IDisposable
+internal sealed class FrameMonitor(Action<CancellationToken>? simulatedStart = null) : IDisposable
 {
     private static readonly Guid Dxgi = new("CA11C036-0102-4A2D-A6AD-F03CFED5D3C9");
     private static readonly Guid D3d9 = new("783ACA0A-790E-4D7F-8451-AA850511C6B9");
@@ -25,8 +25,19 @@ internal sealed class FrameMonitor : IDisposable
 
     public string? Error => _error;
 
+    // A worker can finish its first flush or fail after the editor has
+    // cancelled that capture. Neither outcome belongs to the new state.
+    private void Report(CancellationToken token, string? error)
+    {
+        lock (_sync)
+        {
+            if (!token.IsCancellationRequested) _error = error;
+        }
+    }
+
     public void ReclaimOrphan()
     {
+        if (simulatedStart != null) return;
         _worker = Task.Run(() =>
         {
             try
@@ -39,23 +50,30 @@ internal sealed class FrameMonitor : IDisposable
         });
     }
 
-    public void SetEnabled(bool enabled)
+    public void SetEnabled(bool enabled, bool sample = false)
     {
-        if (enabled == (_stop is not null)) return;
-        _error = null;
-        if (!enabled)
+        // Opening the editor pauses the trace. Keep its failure visible there
+        // until live capture succeeds or the user turns off frame readings.
+        if (!enabled || sample)
         {
-            _stop!.Cancel();
-            _stop.Dispose();
-            _stop = null;
-            SetForeground(0);
+            if (_stop != null)
+            {
+                _stop.Cancel();
+                _stop.Dispose();
+                _stop = null;
+                SetForeground(0);
+            }
+            if (!enabled) _error = null;
             return;
         }
 
+        if (_stop != null) return;
         _stop = new CancellationTokenSource();
         var token = _stop.Token;
         // A rapid hide/show must not race the previous consumer for session ownership.
-        _worker = _worker.ContinueWith(_ => RunAsync(token), TaskScheduler.Default).Unwrap();
+        _worker = simulatedStart == null
+            ? _worker.ContinueWith(_ => RunAsync(token), TaskScheduler.Default).Unwrap()
+            : RunAsync(token);
     }
 
     public void SetForeground(int pid)
@@ -146,6 +164,12 @@ internal sealed class FrameMonitor : IDisposable
         if (token.IsCancellationRequested) return;
         try
         {
+            if (simulatedStart != null)
+            {
+                simulatedStart(token);
+                Report(token, null);
+                return;
+            }
             using var owner = OpenOwner(OwnerPath, StopOrphan, out var id);
             using var session = new TraceEventSession(SessionName(id), TraceEventSessionOptions.NoRestartOnCreate)
             {
@@ -169,6 +193,7 @@ internal sealed class FrameMonitor : IDisposable
                     await Task.Delay(250, token).ConfigureAwait(false);
                     if (consumer.IsCompleted) throw new IOException("The frame trace stopped.");
                     session.Flush();
+                    if (_error != null) Report(token, null);
                 }
             }
             finally
@@ -184,7 +209,7 @@ internal sealed class FrameMonitor : IDisposable
         {
             if (token.IsCancellationRequested) return;
             Trace.WriteLine(ex.Message);
-            _error = "Frame data unavailable. Hide and show the overlay to retry the Windows trace.";
+            Report(token, "Frame data unavailable. Hide and show the overlay to retry the Windows trace.");
         }
     }
 

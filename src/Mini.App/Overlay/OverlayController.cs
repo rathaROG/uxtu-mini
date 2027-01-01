@@ -1,5 +1,6 @@
 using System;
 using System.Runtime.InteropServices;
+using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
@@ -41,6 +42,15 @@ public sealed class OverlayController : IDisposable
     public string? Error { get; private set; }
     public event Action? Changed;
     public event Action? SettingsChanged;
+
+    internal Action<CancellationToken> SimulatedTraceStart
+    {
+        init
+        {
+            ArgumentNullException.ThrowIfNull(value);
+            if (_simulation) _frames = new FrameMonitor(value);
+        }
+    }
 
     public OverlayController(Window owner, OverlayOptions options, bool simulation, string cpuName)
     {
@@ -207,12 +217,13 @@ public sealed class OverlayController : IDisposable
             _nextRender = 0;
         }
         Metric selected = LiveReadings;
-        bool needsFrames = (selected & Metric.Frames) != 0;
-        _frames?.SetEnabled(needsFrames);
+        bool showFrames = IsVisible && (DisplayOptions.Readings & Metric.Frames) != 0;
+        bool needsFrames = showFrames && !sample;
+        _frames?.SetEnabled(showFrames, sample);
         _sensors?.Request(selected | (_mainVisible ? Metric.CpuTemperature : Metric.None), Options.DedicatedGpuOnly);
         SensorData sensors = _simulation ? SensorData.Demo : _sensors!.Latest;
         string? error = !Options.Enabled ? null :
-            _shortcutError ?? (needsFrames ? _frames?.Error : null) ?? _sensors?.Error;
+            _shortcutError ?? (showFrames ? _frames?.Error : null) ?? _sensors?.Error;
         var (label, temperature) = sensors[Metric.CpuTemperature] is double t
             ? (sensors.CpuLabel, $"{t:0} °C") : ("CPU", "—");
         if (Error != error || TemperatureLabel != label || TemperatureText != temperature)

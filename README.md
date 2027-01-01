@@ -160,7 +160,7 @@ Frame statistics use Windows event tracing for the foreground process and can wo
 - **Frame graph** plots the slowest frame in each second, in milliseconds. A spike means a longer wait between frames. The graph covers up to a minute, even when **Refresh** is slower than once a second.
 - **1% low FPS** uses up to five seconds of frames. **0.1% low FPS** uses up to 30 seconds. Both build up as frames arrive and start over when you switch windows.
 
-If the trace stops, hide and show the overlay to retry. If exclusive fullscreen hides the overlay, try borderless or windowed mode. Mini does not inject code into games. In-game compatibility and FPS accuracy remain unverified.
+If frame capture fails, open **Game overlay** to read the warning. It stays visible with **SAMPLE** readings. Hide and show the overlay to retry capture, then switch back to the game. If exclusive fullscreen hides the overlay, try borderless or windowed mode. Mini does not inject code into games. In-game compatibility and FPS accuracy remain unverified.
 
 ### Display
 
@@ -169,7 +169,7 @@ The overlay follows the active window’s monitor. When the window covers the en
 | Control | Default | Effect |
 | --- | --- | --- |
 | Position | Top left | Choose left, center or right along the top or bottom edge. |
-| Max width | 50% | 10–100% of the display width. Mini groups readings by device and wraps them onto centered rows. A device label repeats if its readings need more than one row. |
+| Max width | 50% | 10–100% of the display width. Mini reserves space for changing numbers, groups readings by device and wraps them onto centered rows. A device label repeats if its readings need more than one row. |
 | Edge margin | 16 px | 5–500 physical pixels from the selected top or bottom edge. Mini reduces the gap if necessary to stay on screen. |
 | Scale | 100% | 50–200% of the normal content size. |
 | Background | 70% | 25–100% background opacity. Text and graphs stay fully opaque. Upgrades keep your saved percentage. Windows high contrast keeps the entire overlay opaque. |

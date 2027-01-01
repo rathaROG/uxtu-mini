@@ -205,6 +205,16 @@ internal sealed class OverlayHud : Window
             if (!selected.HasFlag(metric)) return;
             var panel = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
             if (label.Length > 0) panel.Children.Add(Label(label + "  "));
+            bool frameValue = metric is Metric.Fps or Metric.FrameTime;
+            _strip.Children.Add(new ReadingCell(label)
+            {
+                BorderThickness = new Thickness(1, 0, 0, 0),
+                MinWidth = frameValue ? 106 : 125,
+                // Allow the extra leading digit in the two unlabeled frame readings.
+                Padding = frameValue ? new Thickness(6, 0, 18, 0) : new Thickness(12, 0, 12, 0),
+                Margin = new Thickness(0, 5, 0, 5),
+                Child = panel
+            });
             if (metric is Metric.FrameGraph or Metric.CpuGraph or Metric.GpuGraph)
             {
                 var graph = _graphs[metric] = new Graph(_label);
@@ -218,23 +228,30 @@ internal sealed class OverlayHud : Window
             {
                 var value = new TextBlock
                 {
-                    FontSize = 21, VerticalAlignment = VerticalAlignment.Center
+                    FontSize = 21, VerticalAlignment = VerticalAlignment.Center, TextAlignment = TextAlignment.Right
                 };
                 if (metric == Metric.Fps) value.SetResourceReference(TextBlock.ForegroundProperty, AccentKey);
                 else value.Foreground = _text;
-                value.Inlines.Add(_values[metric] = new Run("—"));
                 panel.Children.Add(value);
+                // Measure once with the HUD's font and tabular digits. Reserve
+                // space inside each cell so joined readings and units stay put.
+                // Unusually large values can still grow instead of being clipped.
+                string example = metric switch
+                {
+                    Metric.FrameTime => 8888.8.ToString("0.0"),
+                    Metric.Fps or Metric.OnePercent or Metric.PointOnePercent or
+                        Metric.CpuClock or Metric.GpuClock => "8888",
+                    Metric.Api => "D3D9",
+                    Metric.Memory or Metric.Vram => Memory(888.8, 888.8)!,
+                    Metric.Charge => "+100",
+                    Metric.BatteryTime => "~88h 88",
+                    _ => "888"
+                };
+                value.Inlines.Add(_values[metric] = new Run(example));
+                value.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                value.MinWidth = Math.Ceiling(value.DesiredSize.Width);
                 if (unit.Length > 0) panel.Children.Add(Label("  " + unit));
             }
-
-            _strip.Children.Add(new ReadingCell(label)
-            {
-                BorderThickness = new Thickness(1, 0, 0, 0),
-                MinWidth = metric is Metric.Fps or Metric.FrameTime ? 106 : 125,
-                Padding = new Thickness(14, 0, 14, 0),
-                Margin = new Thickness(0, 5, 0, 5),
-                Child = panel
-            });
         }
 
         TextBlock Label(string text) => new()
@@ -256,7 +273,7 @@ internal sealed class OverlayHud : Window
             Joined = joined;
             ((StackPanel)Child).Children[0].Visibility = joined ? Visibility.Collapsed : Visibility.Visible;
             MinWidth = joined ? 0 : 125;
-            Padding = new Thickness(joined ? 3 : 14, 0, 14, 0);
+            Padding = new Thickness(joined ? 0 : 12, 0, 12, 0);
         }
     }
 
@@ -264,6 +281,7 @@ internal sealed class OverlayHud : Window
     private sealed class ReadingStrip(Brush divider) : Panel
     {
         private double _limit = double.PositiveInfinity;
+        private double _wrapWidth;
         internal double LineWidth
         {
             set
@@ -277,7 +295,7 @@ internal sealed class OverlayHud : Window
         protected override Size MeasureOverride(Size available)
         {
             var unbounded = new Size(double.PositiveInfinity, double.PositiveInfinity);
-            double limit = Math.Min(_limit, available.Width);
+            _wrapWidth = Math.Min(_limit, available.Width);
             double groupWidth = 0;
             string? device = null;
             foreach (UIElement item in Children)
@@ -285,7 +303,7 @@ internal sealed class OverlayHud : Window
                 var cell = item as ReadingCell;
                 cell?.Join(device != null && device == cell.Device);
                 item.Measure(unbounded);
-                if (cell is { Joined: true } && groupWidth + item.DesiredSize.Width > limit + 0.001)
+                if (cell is { Joined: true } && groupWidth + item.DesiredSize.Width > _wrapWidth + 0.001)
                 {
                     cell.Join(false);
                     cell.Measure(unbounded);
@@ -293,16 +311,18 @@ internal sealed class OverlayHud : Window
                 device = cell?.Device;
                 groupWidth = (cell is { Joined: true } ? groupWidth : 0) + item.DesiredSize.Width;
             }
-            return Rows(limit, arrange: false);
+            return Rows();
         }
 
         protected override Size ArrangeOverride(Size size)
         {
-            Rows(size.Width, arrange: true);
+            // DPI rounding can make the final width a fraction smaller than
+            // requested. Reflowing now could add a row with no measured height.
+            Rows(size.Width);
             return size;
         }
 
-        private Size Rows(double limit, bool arrange)
+        private Size Rows(double? arrangedWidth = null)
         {
             double widest = 0, y = 0;
             for (int first = 0; first < Children.Count;)
@@ -319,14 +339,14 @@ internal sealed class OverlayHud : Window
                         groupWidth += item.Width;
                         groupHeight = Math.Max(groupHeight, item.Height);
                     } while (next < Children.Count && Children[next] is ReadingCell { Joined: true });
-                    if (end > first && width + groupWidth > limit + 0.001) break;
+                    if (end > first && width + groupWidth > _wrapWidth + 0.001) break;
                     width += groupWidth;
                     height = Math.Max(height, groupHeight);
                     end = next;
                 }
-                if (arrange)
+                if (arrangedWidth is double rowWidth)
                 {
-                    double x = (limit - width) / 2;
+                    double x = (rowWidth - width) / 2;
                     for (int index = first; index < end; index++)
                     {
                         var cell = (Border)Children[index];
