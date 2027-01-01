@@ -1,4 +1,4 @@
-# UXTU Mini 0.1.5 · third-party notices
+# UXTU Mini 0.2.0 · third-party notices
 
 This inventory accompanies the personal Windows x64 build and its source. Keep the [root license](LICENSE) and the [license files](licenses/) with each package. The MSI is built with [WiX Toolset SDK 5.0.2](https://www.nuget.org/packages/WixToolset.Sdk/5.0.2). Public distribution still needs a review of corresponding source and redistribution terms, including the native Microsoft libraries.
 
