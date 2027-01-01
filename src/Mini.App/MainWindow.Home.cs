@@ -54,33 +54,61 @@ public partial class MainWindow
     public const double MinimumHeight = 560;
 
     private Size? resizeStart;
+    private (int Left, int Top)? lastPosition;
 
-    private void InitializeWindowSize()
+    private void InitializeWindowPlacement()
     {
         if (prefs.WindowWidth is double width) Width = width;
         if (prefs.WindowHeight is double height) Height = height;
         SourceInitialized += (_, _) =>
-            HwndSource.FromHwnd(new WindowInteropHelper(this).Handle).AddHook(TrackResize);
+        {
+            var handle = new WindowInteropHelper(this).Handle;
+            // A hidden sign-in window gets its handle before Show. Prevent WPF
+            // from centering it again on its first visible frame.
+            if (prefs.WindowLeft is int left && prefs.WindowTop is int top &&
+                MonitorBounds.RestorePosition(handle, left, top))
+                WindowStartupLocation = WindowStartupLocation.Manual;
+            HwndSource.FromHwnd(handle).AddHook(TrackWindowPlacement);
+        };
+        ContentRendered += (_, _) => lastPosition ??= MonitorBounds.Position(new WindowInteropHelper(this).Handle);
     }
 
-    // WM_SIZING precedes the user's first size change. WM_EXITSIZEMOVE also
-    // fires for moves, so only commit after a resize, once per gesture.
-    private IntPtr TrackResize(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
+    // A move can change the DPI and a resize can move the top or left edge.
+    // Only WM_SIZING indicates a manual size choice. Save once per gesture.
+    private IntPtr TrackWindowPlacement(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
-        const int WmSizing = 0x0214, WmExitSizeMove = 0x0232;
+        const int WmEnterSizeMove = 0x0231, WmSizing = 0x0214, WmExitSizeMove = 0x0232;
+        if (message == WmEnterSizeMove)
+            lastPosition ??= MonitorBounds.Position(hwnd);
         if (message == WmSizing)
             resizeStart ??= new Size(Width, Height);
-        if (message != WmExitSizeMove || resizeStart is not Size start) return IntPtr.Zero;
+        if (message != WmExitSizeMove) return IntPtr.Zero;
+        var start = resizeStart;
         resizeStart = null;
         if (Stopping || !IsVisible || WindowState != WindowState.Normal) return IntPtr.Zero;
 
         // A width-only drag on a short display must preserve the preferred height.
-        bool widthChanged = Width != start.Width && Width >= MinimumWidth;
-        bool heightChanged = Height != start.Height && Height >= MinimumHeight;
+        bool widthChanged = start.HasValue && Width != start.Value.Width && Width >= MinimumWidth;
+        bool heightChanged = start.HasValue && Height != start.Value.Height && Height >= MinimumHeight;
         if (widthChanged) prefs.WindowWidth = Width;
         if (heightChanged) prefs.WindowHeight = Height;
-        if (widthChanged || heightChanged) Save();
+        SaveWindowPlacement(widthChanged || heightChanged);
         return IntPtr.Zero;
+    }
+
+    private void SaveWindowPlacement(bool resized = false)
+    {
+        if (Stopping || WindowState != WindowState.Normal || (!resized && lastPosition == null)) return;
+        var position = MonitorBounds.Position(new WindowInteropHelper(this).Handle);
+        bool moved = lastPosition.HasValue && position.HasValue && lastPosition != position;
+        if (!moved && !resized) return;
+        if (position is { } point && (moved || prefs.WindowLeft == null || prefs.WindowTop == null))
+        {
+            lastPosition = point;
+            prefs.WindowLeft = point.Left;
+            prefs.WindowTop = point.Top;
+        }
+        Save();
     }
 
     // Pages scroll within the user's window. Only display constraints can

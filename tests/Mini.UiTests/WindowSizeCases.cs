@@ -20,6 +20,9 @@ internal static class WindowSizeCases
     [DllImport("user32.dll")]
     private static extern bool SetWindowPos(nint hwnd, nint after, int x, int y, int width, int height, int flags);
 
+    [DllImport("user32.dll")]
+    private static extern bool GetWindowRect(nint hwnd, out RectPx rect);
+
     private static MainWindow Create(Preferences prefs, Action save, bool startup = false) => new(prefs, startup,
         new CpuIdentity("GenuineIntel", 6, 94, 3, "Intel Core i7-6700HQ"), new IntelStub(), simulatedSave: save)
     {
@@ -32,6 +35,7 @@ internal static class WindowSizeCases
         string file = Path.GetTempFileName();
         try
         {
+            await Position(file);
             File.WriteAllText(file, """{"Theme":"Dark","StartInTray":true}""");
             var prefs = Preferences.ReadFrom(file);
             int writes = 0;
@@ -136,5 +140,103 @@ internal static class WindowSizeCases
                 "A valid fractional logical height survives an invalid width");
         }
         finally { File.Delete(file); }
+    }
+
+    private static async Task Position(string file)
+    {
+        const int keepSizeOrderAndFocus = 0x15;
+        int writes = 0;
+        var prefs = new Preferences { StartInTray = true };
+        // Let Mini choose its real startup location. Keep these windows transparent and inactive.
+        MainWindow OpenWindow(bool startup) => new(prefs, startup,
+            new CpuIdentity("GenuineIntel", 6, 94, 3, "Intel Core i7-6700HQ"), new IntelStub(),
+            simulatedSave: () => { AtomicFile.Write(file, prefs); writes++; })
+        {
+            ShowInTaskbar = false, ShowActivated = false, Opacity = 0, IsHitTestVisible = false
+        };
+
+        var window = OpenWindow(false);
+        RectPx moved;
+        try
+        {
+            Check(window.WindowStartupLocation == WindowStartupLocation.CenterScreen, "First launch centers Mini");
+            window.Show();
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            var handle = new WindowInteropHelper(window).Handle;
+            Check(MonitorBounds.TryGet(handle, out var screen), "Read the window's work area");
+            moved = new RectPx { Left = screen.Work.Left + 17, Top = screen.Work.Top + 29 };
+            SendMessage(handle, EnterSizeMove, 0, ref moved);
+            Check(SetWindowPos(handle, 0, moved.Left, moved.Top, 0, 0, keepSizeOrderAndFocus),
+                "Move the transparent window without activating it");
+            Check(writes == 0, "A drag does not save intermediate locations");
+            SendMessage(handle, ExitSizeMove, 0, ref moved);
+            Check(GetWindowRect(handle, out moved), "Read the final physical position");
+        }
+        finally { window.Exit(); }
+
+        foreach (bool startup in new[] { false, true })
+        {
+            prefs = Preferences.ReadFrom(file);
+            var reopened = OpenWindow(startup);
+            try
+            {
+                reopened.Start();
+                if (startup)
+                {
+                    Check(!reopened.IsVisible, "Restoring placement keeps a tray launch hidden");
+                    reopened.Open();
+                }
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                var handle = new WindowInteropHelper(reopened).Handle;
+                Check(GetWindowRect(handle, out var actual) && actual.Left == moved.Left && actual.Top == moved.Top,
+                    $"Relaunch restores ({moved.Left}, {moved.Top}), got ({actual.Left}, {actual.Top}) with startup={startup}");
+                Check(writes == 1 && prefs.WindowWidth == null && prefs.WindowHeight == null,
+                    "Moving saves once without turning an automatic size into a preference");
+                if (startup)
+                {
+                    Check(SetWindowPos(handle, 0, moved.Left + 20, moved.Top + 35, 0, 0, keepSizeOrderAndFocus),
+                        "A keyboard-style move changes position outside the drag loop");
+                }
+            }
+            finally { reopened.Exit(); }
+        }
+
+        prefs = Preferences.ReadFrom(file);
+        Check(writes == 2 && prefs.WindowLeft == moved.Left + 20 && prefs.WindowTop == moved.Top + 35,
+            "A full exit saves a new position even without a drag");
+        var resized = OpenWindow(false);
+        try
+        {
+            resized.Show();
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            var handle = new WindowInteropHelper(resized).Handle;
+            Check(GetWindowRect(handle, out var before) && before.Left == prefs.WindowLeft && before.Top == prefs.WindowTop,
+                "The next launch restores the last position at exit");
+            SendMessage(handle, EnterSizeMove, 0, ref before);
+            SendMessage(handle, Sizing, 4, ref before); // WMSZ_TOPLEFT
+            Check(SetWindowPos(handle, 0, before.Left - 12, before.Top - 16, before.Right - before.Left + 12,
+                before.Bottom - before.Top + 16, 0x14), "Resize from the top left");
+            SendMessage(handle, ExitSizeMove, 0, ref before);
+            Check(writes == 3 && prefs.WindowLeft == before.Left - 12 && prefs.WindowTop == before.Top - 16 &&
+                prefs.WindowWidth == resized.Width && prefs.WindowHeight == resized.Height,
+                "A top-left resize saves position and dimensions in one write");
+            resized.WindowState = WindowState.Maximized;
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        }
+        finally { resized.Exit(); }
+        Check(writes == 3, "Closing maximized leaves the last normal position intact");
+
+        prefs = new Preferences { WindowLeft = -1000000, WindowTop = -1000000, WindowWidth = 544 };
+        var fallback = OpenWindow(false);
+        try
+        {
+            fallback.Show();
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            Check(fallback.WindowStartupLocation == WindowStartupLocation.CenterScreen && fallback.Width == 544 &&
+                fallback.Left != prefs.WindowLeft && fallback.Top != prefs.WindowTop,
+                "A missing monitor falls back to centered placement at the saved size");
+        }
+        finally { fallback.Exit(); }
+        Check(writes == 3, "Temporary fallback placement does not replace the preferred position");
     }
 }

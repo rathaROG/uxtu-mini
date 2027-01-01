@@ -14,6 +14,9 @@
     <Icon Id="Mini.ico" SourceFile="..\src\Mini.App\Assets\Mini.ico" />
     <Property Id="ARPPRODUCTICON" Value="Mini.ico"/>
     <Property Id="ARPNOMODIFY" Value="1"/>
+    <!-- Resolve the feature shortcut to a regular link at install time.
+         Taskbar pins must survive replacement of the MSI ProductCode. -->
+    <Property Id="DISABLEADVTSHORTCUTS" Value="1"/>
     <Property Id="EXISTINGMINI" Secure="yes">
       <DirectorySearch Id="MiniFolder" Path="[ProgramFiles64Folder]UXTU Mini" Depth="0"/>
     </Property>
@@ -189,8 +192,9 @@
       </Component>
       <Component Directory="INSTALLFOLDER" Guid="*">
         <File Source="$(PackageRoot)\app\MiniLauncher.exe" KeyPath="yes">
+          <!-- Use the launcher's embedded icon so pins do not depend on the MSI icon cache. -->
           <Shortcut Id="MiniShortcut" Directory="ProgramMenuFolder" Name="UXTU Mini" Advertise="yes"
-                    Icon="Mini.ico" WorkingDirectory="INSTALLFOLDER">
+                    WorkingDirectory="INSTALLFOLDER">
             <ShortcutProperty Key="System.AppUserModel.ID" Value="UXTUMini.Desktop"/>
           </Shortcut>
         </File>

@@ -18,7 +18,7 @@ UXTU Mini is a Windows x64 app for setting a CPU voltage offset and a maximum CP
 
 With the new Start launcher, choose **UXTU Mini** in Start or use its taskbar pin to bring back the same window without another UAC prompt, even from the tray. This works in the same Windows account and session. If Mini has exited, is shutting down or cannot be reached, Windows requests elevation as usual.
 
-The published 0.3.0 installer opens `UXTU Mini.exe` directly. After upgrading to a build with `MiniLauncher.exe`, unpin any old shortcut that still prompts or opens a second taskbar icon. Find **UXTU Mini** in Start, right-click it and choose **Pin to taskbar**.
+If Windows says **Can’t open this item** after an upgrade, the old taskbar pin may still point to the previous installation. Older pins can also prompt for elevation while Mini is running or open a second taskbar icon. Remove the affected pin, find **UXTU Mini** in Start, right-click it and choose **Pin to taskbar**. The new Start shortcut points directly to `MiniLauncher.exe`.
 
 ### Verify the installer
 
@@ -199,7 +199,7 @@ The overlay follows the active window’s monitor. When the window covers the en
 
 Press **Esc** to return to the main page from Settings or Game overlay. When recording a shortcut, the first **Esc** cancels recording.
 
-Mini first opens at 460 × 680 logical pixels. Drag an edge or corner to resize it down to 460 × 560. Mini remembers your chosen size after you exit and reopen it. Maximizing the window or fitting it to a smaller screen leaves that preference intact.
+Mini first opens centered at 460 × 680 logical pixels. Drag the title bar to move it or drag an edge or corner to resize it down to 460 × 560. When you exit and reopen Mini, it restores the last size and position you chose, even if you exited while maximized. If the saved position is no longer on a connected display, Mini opens centered again.
 
 Home, Game overlay and Settings keep the same window size as you switch pages. Scroll within a page to reach more controls.
 

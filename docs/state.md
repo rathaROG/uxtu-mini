@@ -8,7 +8,7 @@ Use the [user guide](../USER-GUIDE.md) for user steps and the [hardware guide](h
 
 | Location | Role |
 | --- | --- |
-| `%LocalAppData%\UXTU Mini\preferences.json` | Per-user window size, tray, close, theme, color, [overlay](overlay.md#visibility-and-capture), skip reminder and repeat interval preferences. Mini saves your chosen readings. Compact view and sample values are temporary. Missing, invalid or oversized files fall back to defaults. |
+| `%LocalAppData%\UXTU Mini\preferences.json` | Per-user window size and position, tray, close, theme, color, [overlay](overlay.md#visibility-and-capture), skip reminder and repeat interval preferences. Mini saves your chosen readings. Compact view and sample values are temporary. Missing, invalid or oversized files fall back to defaults. |
 | Task Scheduler `\UXTU Mini - <SID>` | **Start Mini with Windows** reflects the actual task. [StartupTask](../src/Mini.App/Platform/StartupTask.cs) checks the source, user, trigger, principal, executable, working directory and `--startup` argument. It leaves mismatched tasks alone. |
 | `%ProgramData%\UXTU Mini\last-dispatch.json` | One machine-wide [SessionJournal](../src/Mini.App/Platform/SessionJournal.cs) entry. Saved inputs and consent require the matching Windows SID and full [CPU identity](../src/Mini.Core/Contracts.cs). A dispatch from another account can replace the record. A same-boot unresolved write blocks all accounts. |
 | `HKLM\SOFTWARE\UXTU Mini Session\Token` | [BootMarker](../src/Mini.App/Platform/BootMarker.cs) stores a GUID in a volatile, protected key. It identifies the kernel session across sign-outs and app restarts. |
@@ -24,6 +24,8 @@ Use the [user guide](../USER-GUIDE.md) for user steps and the [hardware guide](h
 The [main window](../src/Mini.App/MainWindow.Home.cs) defaults to 460 × 680 logical pixels with a minimum size of 460 × 560. Mini restores `WindowWidth` and `WindowHeight` from [preferences](../src/Mini.App/Platform/Storage.cs) before showing the window, including after a hidden sign-in launch. Missing or out-of-range dimensions use their defaults independently.
 
 Mini saves the dimensions that changed when a manual resize ends. Moving, maximizing, hiding or closing the window leaves the saved size intact. Mini fits the visible window to the current display’s work area, temporarily lowering the minimum if needed. Resizing only the width on a short screen preserves the preferred height for the next launch.
+
+`WindowLeft` and `WindowTop` identify the normal window’s top-left corner in physical desktop pixels. Coordinates can be negative on secondary displays. Mini saves a move and resize together at the end of a drag and checks for other position changes on close. It restores the position when creating the native window, including for a hidden launch. If either coordinate is missing or the point falls outside all connected monitors, Mini keeps centered startup.
 
 Switching pages, unlinking cache and expanding sign-in options preserve the current window size. Long pages scroll inside the window. Home keeps its footer visible. **Discard** is visible while edits are pending, including invalid edits. **Reset and restart…** lives under **Settings → CPU settings**.
 
@@ -79,7 +81,9 @@ When Intel offset history is missing, Mini can offer exactly reproducible negati
 
 The Start shortcut runs [MiniLauncher.exe](../src/Mini.Launcher/Program.cs) with the caller’s privileges (`asInvoker`). It signals a [show-only event](../src/Mini.App/Platform/WindowActivation.cs) for the [same Windows account and session](../src/Mini.Launcher/WindowInstance.cs), then exits. This can restore a tray window without another elevation prompt. The event carries no arguments or tuning commands.
 
-Both processes set the [same taskbar identity](../src/Mini.Launcher/TaskbarIdentity.cs) before showing any UI. MSI and ZIP setup set `System.AppUserModel.ID` to `UXTUMini.Desktop` on the Start shortcut. The stable [AppUserModelID](https://learn.microsoft.com/en-us/windows/win32/shell/appids) lets Windows associate a running window with its launcher shortcut, including after sign-in. Existing pins that target the elevated app directly may need to be replaced.
+Both processes set the [same taskbar identity](../src/Mini.Launcher/TaskbarIdentity.cs) before showing any UI. MSI and ZIP setup set `System.AppUserModel.ID` to `UXTUMini.Desktop` on the Start shortcut. The stable [AppUserModelID](https://learn.microsoft.com/en-us/windows/win32/shell/appids) lets Windows associate a running window with its launcher shortcut, including after sign-in.
+
+The [MSI](../packaging/Mini.Setup.wxs) uses [DISABLEADVTSHORTCUTS](https://learn.microsoft.com/en-us/windows/win32/msi/disableadvtshortcuts) to turn its feature shortcut into a regular link at installation time. The link uses `MiniLauncher.exe` and its embedded icon. This avoids depending on a previous MSI product code or its cached icon after an upgrade. Setup leaves existing taskbar pins alone. Users may need to replace a legacy pin once from Start.
 
 Only the process that owns the instance mutex creates the auto-reset event. It ignores pre-existing events and grants the current user permission to signal the new event at medium integrity. The handler dispatches `MainWindow.Open` on the UI thread. The mutex and installer exit signal keep their original permissions. Foreground activation is best effort and restricted to a matching executable path in the current session.
 
@@ -129,7 +133,7 @@ Reset clears saved targets, dispatch history, review flags and active or paused 
 
 Use [the build guide](build.md) to run the simulated tests. [Program.cs](../tests/Mini.UiTests/Program.cs) exercises the window and tray. For narrower cases, start with the relevant fixtures.
 
-- [Manual resize and relaunch](../tests/Mini.UiTests/WindowSizeCases.cs)
+- [Window position, manual resize and relaunch](../tests/Mini.UiTests/WindowSizeCases.cs)
 - [Compact fields and inline readback](../tests/Mini.UiTests/FieldDesignCases.cs), [Settings, diagnostics and reset](../tests/Mini.UiTests/SettingsDesignCases.cs)
 - [Saved inputs](../tests/Mini.UiTests/SavedInputsCases.cs) and [Intel readback](../tests/Mini.UiTests/ReadbackCases.cs)
 - [Intel result badges and device details after reopening](../tests/Mini.UiTests/IntelReopenCases.cs)

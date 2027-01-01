@@ -296,15 +296,25 @@ try {
         if (!$installed.ContainsKey($path)) { throw "Missing installed file $path" }
     }
 
-    # A WiX advertised shortcut names a feature, not a file path. Its owning
-    # component's key file is what Windows Installer will actually launch.
-    $links = @(Read-MiniRows 'SELECT `Shortcut`, `Name`, `Directory_`, `Component_`, `Target`, `WkDir`, `Arguments` FROM `Shortcut`' 'Id','Name','Folder','Component','Target','Working','Args')
+    # WiX authors a feature reference. DISABLEADVTSHORTCUTS makes Windows Installer
+    # write a regular link to the component's key file, independent of ProductCode.
+    if ($properties.Keys -cnotcontains 'DISABLEADVTSHORTCUTS' -or $properties['DISABLEADVTSHORTCUTS'] -ne '1') {
+        throw 'The MSI must install a regular Start shortcut so pins survive product replacement.'
+    }
+    $links = @(Read-MiniRows 'SELECT `Shortcut`, `Name`, `Directory_`, `Component_`, `Target`, `WkDir`, `Arguments`, `Icon_`, `IconIndex` FROM `Shortcut`' 'Id','Name','Folder','Component','Target','Working','Args','Icon','IconIndex')
     if ($links.Count -ne 1) { throw 'Expected a single Start menu shortcut.' }
     $link = $links[0]
     if ((Get-MiniTargetName $link.Name) -ne 'UXTU Mini' -or $link.Folder -ne 'ProgramMenuFolder' -or
-        $link.Target -ne 'Mini' -or $link.Working -ne 'INSTALLFOLDER' -or $link.Args -or
+        $link.Target -cne 'Mini' -or $link.Working -ne 'INSTALLFOLDER' -or $link.Args -or
         $components[$link.Component].KeyPath -ne $installed['MiniLauncher.exe']) {
-        throw 'Invalid advertised Start menu shortcut or target.'
+        throw 'Invalid Start menu shortcut or launcher target.'
+    }
+    if ($link.Icon -or [int]$link.IconIndex -ne 0) {
+        throw 'The Start shortcut must use the launcher icon without a product-specific icon path.'
+    }
+    $icons = @(Read-MiniRows 'SELECT `Name` FROM `Icon`' 'Name' | ForEach-Object { $_.Name })
+    if ($properties['ARPPRODUCTICON'] -cne 'Mini.ico' -or $icons -cnotcontains 'Mini.ico') {
+        throw 'Installed Apps must retain the Mini icon.'
     }
     $features = @(Read-MiniRows 'SELECT `Feature_`, `Component_` FROM `FeatureComponents`' 'Id','Component' |
         Where-Object { $_.Id -eq $link.Target } | ForEach-Object { $_.Component })
@@ -315,7 +325,7 @@ try {
         $shortcutProperties[0].Value -cne 'UXTUMini.Desktop') {
         throw 'Start shortcut must use the same AppUserModelID as Mini and the launcher.'
     }
-    Write-Output 'PASS MSI Start shortcut points to MiniLauncher.exe and shares the app taskbar identity.'
+    Write-Output 'PASS MSI requests a regular Start shortcut with the MiniLauncher.exe target, embedded icon and shared taskbar identity.'
 
     if ($ExtractedFiles) {
         # The build may have already exported cabinet members to their File
@@ -335,7 +345,7 @@ try {
         if ($verified.Count -ne $fileIds.Count) { throw 'Missing extracted cabinet files.' }
         Write-Output "PASS $($verified.Count) extracted cabinet files match staging by SHA-256."
     }
-    Write-Output "PASS MSI $($package.Name) has $($installed.Count) matching file paths and sizes, x64 per-machine layout, embedded media and advertised shortcut."
+    Write-Output "PASS MSI $($package.Name) has $($installed.Count) matching file paths and sizes, x64 per-machine layout and embedded media."
 } finally {
     Close-MiniCom $summary
     Close-MiniCom $database

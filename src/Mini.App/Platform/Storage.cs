@@ -17,6 +17,8 @@ internal sealed class Preferences
     public string ColorVibe { get; set; } = UxtuMini.Theme.Vibes[0].Name;
     public double? WindowWidth { get; set; }
     public double? WindowHeight { get; set; }
+    public int? WindowLeft { get; set; }
+    public int? WindowTop { get; set; }
     public OverlayOptions Overlay { get; set; } = new();
 
     private static string FilePath => Path.Combine(

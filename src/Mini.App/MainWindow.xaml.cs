@@ -70,7 +70,7 @@ public partial class MainWindow : Window
         prefs = preferences;
         savePreferences = simulated ? simulatedSave : prefs.Save;
         InitializeComponent();
-        InitializeWindowSize();
+        InitializeWindowPlacement();
         InitializeReapplyOptions();
         BuildLabel.Text = OperationReport.Version;
         CpuName.Text = Regex.Replace(cpu.Name.Replace("(R)", "").Replace("(TM)", "").Replace("(tm)", ""),
@@ -919,6 +919,8 @@ public partial class MainWindow : Window
     {
         // Hiding in the tray keeps sign-in work alive. Closed handles actual exits.
         if (busy) { e.Cancel = true; return; }
+        // A keyboard move can reposition the window outside the native drag loop.
+        SaveWindowPlacement();
         if (!exiting && !maintenanceRequested && TrayAvailable && prefs.CloseMode == "Tray")
         {
             e.Cancel = true;
