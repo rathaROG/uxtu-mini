@@ -164,7 +164,7 @@ Select at least one reading. **Reset readings** replaces your selection with the
 | GPU | GPU name, **Temperature**, Usage, Clock, Power, VRAM, Power graph |
 | System | RAM, Battery charge, Time left, Battery power |
 
-**Dedicated only** is off by default. Mini follows the GPU with the highest valid load, from 0% to 100%. At full load, small Direct3D timing differences that round to 100% count as 100% when choosing the GPU. Turn on **Dedicated only** to consider only adapters Mini recognizes as dedicated. This affects monitoring only.
+**Dedicated only** is off by default. Mini follows the GPU with the highest valid load. At full load, Mini allows for timing differences in Direct3D readings and caps them at 100% before choosing the GPU. Turn on **Dedicated only** to consider only adapters Mini recognizes as dedicated. This affects monitoring only.
 
 All GPU readings come from the selected adapter. Mini tries alternative sensors on that adapter when a reading is missing or invalid. A dash means no usable reading was available. An idle GPU can still report 0% load or 0 W. Depending on the device, GPU power may describe the core, package or whole board.
 

@@ -235,9 +235,9 @@ internal sealed class SensorMonitor : IDisposable
             if (sensor.SensorType != type || !sensor.Name.Equals(label, StringComparison.OrdinalIgnoreCase)
                 || sensor.Value is not float value || !float.IsFinite(value)) continue;
 
-            // D3D samples GPU time and wall time separately. At saturation, accept
-            // only overshoots that still round to 100% in the whole-percent HUD.
-            if (type == SensorType.Load && label == "D3D 3D" && value is > 100 and < 100.5f) return 100;
+            // D3D samples GPU time and wall time separately. Allow up to 10% counter
+            // skew at saturation, but never let an overshoot outrank a true 100%.
+            if (type == SensorType.Load && label == "D3D 3D" && value is > 100 and <= 110) return 100;
             if (Valid(value)) return value;
         }
         return null;

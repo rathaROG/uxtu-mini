@@ -124,29 +124,33 @@ internal static class GpuReadingsCases
         Check(empty.GpuId == null && empty.GpuName == null && NoNumbers(empty), "No available adapters clears GPU data");
 
         // LibreHardwareMonitor divides changes in GPU running time by elapsed wall time.
-        // A 3 ms difference on a fully busy one-second interval gives a 100.3% sample.
-        var saturated = Card(HardwareType.GpuIntel, "igpu", "Busy integrated",
-            Sensor(SensorType.Load, "D3D 3D", 100f * 1003 / 1000));
-        Check(Read(false, saturated)[Metric.GpuLoad] == 100, "A small D3D timing overshoot stays visible at full load");
-        var active = Read(false, idle, saturated);
-        Check(From(active, saturated) && active[Metric.GpuLoad] == 100 && active[Metric.GpuPower] == null,
-            "An idle NVIDIA device cannot displace a saturated Intel GPU or supply its readings");
+        // Exercise the previous cutoff (5 ms) and the inclusive limit (100 ms) at one second.
         var exact = Card(HardwareType.GpuNvidia, "exact", "Full load", Sensor(SensorType.Load, "GPU Core", 100));
-        Check(From(Read(false, exact, saturated), exact), "Normalize D3D before ranking so a slight overshoot cannot beat 100%");
+        foreach (int skewMs in new[] { 3, 5, 10, 50, 100 })
+        {
+            var saturated = Card(HardwareType.GpuIntel, "igpu", "Busy integrated",
+                Sensor(SensorType.Load, "D3D 3D", 100f * (1000 + skewMs) / 1000));
+            Check(Read(false, saturated)[Metric.GpuLoad] == 100, $"Show full D3D load with {skewMs} ms of counter skew");
+            var active = Read(false, idle, saturated);
+            Check(From(active, saturated) && active[Metric.GpuLoad] == 100 && active[Metric.GpuPower] == null,
+                $"Keep the busy Intel GPU and its own readings with {skewMs} ms of counter skew");
+            Check(From(Read(false, exact, saturated), exact) && From(Read(false, saturated, exact), saturated),
+                $"Normalize D3D before ranking and preserve ties at 100% with {skewMs} ms of counter skew");
+        }
         foreach (var type in new[] { HardwareType.GpuIntel, HardwareType.GpuAmd, HardwareType.GpuNvidia })
         {
             var d3dFallback = Card(type, "fallback", "D3D fallback",
-                Sensor(SensorType.Load, "GPU Core", 135), Sensor(SensorType.Load, "D3D 3D", 100.49f));
+                Sensor(SensorType.Load, "GPU Core", 105), Sensor(SensorType.Load, "D3D 3D", 110));
             Check(Read(false, d3dFallback)[Metric.GpuLoad] == 100, $"Handle D3D timing jitter on {type} after an invalid core load");
         }
-        foreach (float invalid in new[] { 100.5f, 135f, -0.1f, float.NaN, float.PositiveInfinity })
+        foreach (float invalid in new[] { MathF.BitIncrement(110f), 135f, -0.1f, float.NaN, float.PositiveInfinity })
         {
             var outlier = Card(HardwareType.GpuIntel, "outlier", "Invalid D3D", Sensor(SensorType.Load, "D3D 3D", invalid));
             Check(Read(false, outlier)[Metric.GpuLoad] == null && From(Read(false, outlier, integrated), integrated),
                 $"An invalid D3D sample ({invalid}%) cannot win adapter selection");
         }
 
-        foreach (float invalid in new[] { -1f, 100.1f, float.NaN, float.PositiveInfinity })
+        foreach (float invalid in new[] { -1f, 100.1f, 110f, float.NaN, float.PositiveInfinity })
         {
             var bad = Card(HardwareType.GpuAmd, "5", "Invalid",
                 Sensor(SensorType.Load, "GPU Core", invalid), Sensor(SensorType.Load, "D3D 3D", -2),
