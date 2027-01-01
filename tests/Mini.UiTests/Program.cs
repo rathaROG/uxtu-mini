@@ -84,6 +84,7 @@ internal static class Program
         ReapplyOptionsCases.Run();
         PeriodicReapplyCases.Run();
         RepeatFocusCases.Run();
+        RepeatBadgeCases.Run();
         ReapplyNotificationCases.Run();
         checks += ReportDetailsCases.Run();
         checks += ResetJournalCases.Run();
@@ -2419,7 +2420,7 @@ internal static class Program
         }
     }
 
-    private sealed class IntelStub : ICpuAdapter
+    internal sealed class IntelStub : ICpuAdapter
     {
         public TuneRequest? Last;
         public int Count;

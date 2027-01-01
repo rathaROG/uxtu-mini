@@ -65,6 +65,29 @@ internal static class RepeatFocusCases
             w.Surface.Measure(new Size(w.Width, w.Height));
             w.Surface.Arrange(new Rect(0, 0, w.Width, w.Height));
             w.Surface.UpdateLayout();
+            if (!editBeforeDispatch && !editDuringDispatch)
+            {
+                foreach (var control in new FrameworkElement[] { w.ReapplySwitch,
+                    intel ? w.ReapplyTemperature : w.ReapplyVoltage, w.ShowSkipReminder, w.ReapplySeconds })
+                {
+                    FocusManager.SetFocusedElement(w, control);
+                    bool lost = false;
+                    control.IsEnabledChanged += (_, e) => lost |= e.NewValue is false;
+                    control.LostFocus += (_, _) => lost = true;
+                    control.LostKeyboardFocus += (_, _) => lost = true;
+                    foreach (bool contention in new[] { true, false })
+                    {
+                        busy = contention;
+                        var before = (reads, writes);
+                        pending.Dequeue().SetResult();
+                        w.Surface.UpdateLayout();
+                        Check(!lost && control.IsEnabled && FocusManager.GetFocusedElement(w) == control &&
+                            pending.Count == 1 && (intel ? reads > before.reads : writes == before.writes + 1) &&
+                            w.RepeatStatus.Text == (busy ? "Waiting" : "Running"),
+                            $"{cpu.Name} keeps {control.Name} focused throughout a repeat (busy={busy})");
+                    }
+                }
+            }
             var input = (intel ? w.ThermalRow : w.VoltageRow).Number;
             string original = intel ? "84" : "-8";
             // Never activate a native window. A transient IsEnabled=false would
@@ -76,8 +99,8 @@ internal static class RepeatFocusCases
             input.LostFocus += (_, _) => interrupted = true;
             input.LostKeyboardFocus += (_, _) => interrupted = true;
             bool Focused() => !interrupted && input.IsEnabled && FocusManager.GetFocusedElement(w) == input;
-            Check(Focused() && input.Text == original && writes == 1 && pending.Count == 1,
-                $"{cpu.Name} has a focused, bound input before the first tick");
+            Check(Focused() && input.Text == original && pending.Count == 1,
+                $"{cpu.Name} has a focused, bound input before checking the editor");
 
             if (editBeforeDispatch)
             {

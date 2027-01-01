@@ -633,7 +633,7 @@ public partial class MainWindow : Window
         if (!repeating) Notice(null);
         Busy(true, repeating ? null : "Applying…", keepEditor: repeating);
         IReadOnlyList<OperationResult>? results;
-        bool lostDesktop = false;
+        bool lostDesktop = false, cancelledBeforeDispatch = false;
         string? deferred = null;
         var driver = DriverStatus.Text;
         var route = capabilities?.Platform ?? (intel ? "Intel" : "AMD");
@@ -645,7 +645,12 @@ public partial class MainWindow : Window
             {
                 bool Allowed()
                 {
-                    if (maintenanceRequested || generation != powerGeneration || token.IsCancellationRequested) return false;
+                    if (token.IsCancellationRequested)
+                    {
+                        cancelledBeforeDispatch = true;
+                        return false;
+                    }
+                    if (maintenanceRequested || generation != powerGeneration) return false;
                     if (plan == null || signInServices!.DesktopReady()) return true;
                     lostDesktop = true;
                     return false;
@@ -674,10 +679,16 @@ public partial class MainWindow : Window
             results = null;
         }
         catch (Exception ex) { results = [new("CPU", Outcome.NotSent, ex.Message)]; }
-        if (repeating && lostDesktop && results != null && SignInPlan.NothingSent(results)) deferred = DesktopUnavailable;
+        if (repeating && results != null && SignInPlan.NothingSent(results))
+        {
+            if (lostDesktop) deferred = DesktopUnavailable;
+            // Only discard the cancelled check if the dispatch guard vetoed it.
+            // An edit after a write must never hide the actual result.
+            if (cancelledBeforeDispatch) results = null;
+        }
         if (results == null || deferred != null)
         {
-            // An exact Intel match or a safely deferred interval leaves the
+            // Exact matches, deferred checks and cancelled repeats leave the
             // previous report, field badges and approval intact.
             Busy(false);
             if (recheckPending && !suspended) await RefreshAsync();

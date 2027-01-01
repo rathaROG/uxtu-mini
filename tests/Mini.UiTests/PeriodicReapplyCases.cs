@@ -12,7 +12,9 @@ internal static class PeriodicReapplyCases
     internal static void Run()
     {
         foreach (var scenario in new[] { "once", "skip", "quiet skip", "quiet", "repeat", "manual",
-            "pause", "edit", "suspend", "maintenance", "changed", "driver", "failed", "error", "interval", "initial busy" })
+            "pause", "edit", "suspend", "maintenance", "changed", "driver", "failed", "error", "interval", "initial busy",
+            "pause during check", "interval during check", "deselect during write", "interval during rejection",
+            "pause with lost readings", "add with lost readings" })
             Exercise(scenario);
         foreach (var scenario in new[] { "locked", "desktop lost", "after begin", "firmware busy", "history", "bios",
             "writer busy", "reset cancel", "reset accept", "reset suspend", "marker", "new logon", "new bios",
@@ -54,18 +56,22 @@ internal static class PeriodicReapplyCases
             new("Curve", Outcome.Accepted, "ok", VoltageDomain.Core)]);
         var calls = new List<AmdCommand>();
         var notices = new List<string>();
+        Action? checking = null, writing = null;
         var adapter = AmdAdapter.Simulate(cpu, command =>
         {
             calls.Add(command);
+            writing?.Invoke();
             if (scenario == "initial busy") return 0xFCu;
-            return scenario == "failed" || scenario == "error" && calls.Count > 1 ? 0xFFu : 1u;
+            bool rejectRepeat = scenario is "error" or "interval during rejection";
+            return scenario == "failed" || rejectRepeat && calls.Count > 1 ? 0xFFu : 1u;
         });
         int seconds = scenario == "once" ? 0 : 5;
         SignInPlan.Approve(journal, cpu, target, adapter.Probe(), first, "A", reapplySeconds: seconds);
         bool quiet = scenario.StartsWith("quiet");
         int prompts = 0, silent = 0;
         var clock = new Clock();
-        var services = new SignInServices(() => next, () => true, () => new("A", "test", "test"),
+        var services = new SignInServices(() => next, () => true,
+            () => { checking?.Invoke(); return new("A", "test", "test"); },
             (summary, _, _) =>
             {
                 prompts++;
@@ -114,6 +120,66 @@ internal static class PeriodicReapplyCases
             if (scenario == "repeat") Draw(w, "reapply-running", width: 460);
             switch (scenario)
             {
+                case "pause during check":
+                    checking = () =>
+                    {
+                        w.ReapplySwitch.IsChecked = false;
+                        w.ReapplySwitch.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                    };
+                    clock.Tick();
+                    Check(calls.Count == 1 && clock.Delays is [5] && notices.Count == 0 &&
+                        journal.PausedFor(cpu) == target && w.RepeatStatus.Text == "Paused" && w.ReapplySwitch.IsEnabled,
+                        "A pause during preflight vetoes the write and saves the paused selection");
+                    return;
+                case "interval during check":
+                    checking = () => w.ReapplySeconds.SelectedIndex = 2;
+                    clock.Tick();
+                    checking = null;
+                    Check(calls.Count == 1 && clock.Delays is [5, 10] && notices.Count == 0 &&
+                        journal.ApprovedFor(cpu)?.ReapplySeconds == 10 && w.ReapplySeconds.IsEnabled,
+                        "Changing the interval during preflight replaces the pending request with one new delay");
+                    clock.Tick();
+                    Check(calls.Count == 2 && clock.Delays is [5, 10, 10] && w.RepeatStatus.Text == "Running",
+                        "The new interval remains live after the cancelled check returns");
+                    return;
+                case "deselect during write":
+                    writing = () =>
+                    {
+                        w.ReapplyVoltage.IsChecked = false;
+                        w.ReapplyVoltage.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                    };
+                    clock.Tick();
+                    Check(calls.Count == 2 && clock.Delays is [5] && notices.Count == 0 &&
+                        journal.BlockReason() == null && journal.ApprovedFor(cpu) == null &&
+                        w.ReapplyVoltage.IsChecked == false && w.ReapplyPanel.IsEnabled,
+                        "Removing a selection during a write waits for the journal to finish before clearing consent");
+                    return;
+                case "interval during rejection":
+                    writing = () => w.ReapplySeconds.SelectedIndex = 2;
+                    clock.Tick();
+                    Check(calls.Count == 2 && clock.Delays is [5] && notices.Count == 1 &&
+                        journal.ApprovedFor(cpu) == null && w.ReapplySeconds.SelectedIndex == 1 &&
+                        w.RepeatStatus.Text == "Stopped" && w.ReapplySwitch.IsChecked == false,
+                        "A rejected write invalidates a queued interval change and cannot restart the timer");
+                    return;
+                case "pause with lost readings":
+                case "add with lost readings":
+                    bool pause = scenario == "pause with lost readings";
+                    var toggle = pause ? w.ReapplySwitch : w.ReapplyTemperature;
+                    Check(toggle.IsEnabled, "An unselected, saved temperature is available before the repeat");
+                    writing = () =>
+                    {
+                        toggle.IsChecked = !pause;
+                        toggle.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                        driver = DriverState.Unavailable;
+                    };
+                    clock.Tick();
+                    Check(calls.Count == 2 && clock.Delays is [5] && w.ReapplyPanel.IsEnabled &&
+                        (pause ? journal.PausedFor(cpu) == target && w.ReapplySwitch.IsChecked == false :
+                            journal.ApprovedFor(cpu)?.Targets == target && w.ReapplyTemperature.IsChecked == false &&
+                            w.RepeatStatus.Text == "Stopped" && w.StartupNotice.Visibility == Visibility.Visible),
+                        $"Losing a reading allows a pause but blocks a new target ({scenario})");
+                    return;
                 case "interval":
                     w.ReapplySeconds.SelectedIndex = 2;
                     Check(clock.Delays is [5, 10] && calls.Count == 1, "Changing an interval restarts the delay without writing");

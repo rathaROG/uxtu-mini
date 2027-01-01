@@ -106,7 +106,9 @@ If AMD firmware reports **Busy** partway through a repeat, Mini keeps the saved 
 | Pause automatic CPU changes and keep Mini starting with Windows | Turn off **Apply at sign-in**. Mini remembers your selections for the next time you enable it. |
 | Stop Mini starting with Windows and clear active or paused selections | Turn off **Settings → Start at Windows sign-in**. |
 
-You can keep typing in the temperature and voltage boxes during a check. Editing stops future repeats. A request already sent can finish, and your new text stays pending until you choose **Apply** or **Discard**.
+Background checks keep keyboard focus on the CPU inputs, sign-in switches and interval list. If you pause, change the selected values or choose another interval during a check, Mini finishes any request already sent before saving the change.
+
+Editing a CPU value stops future repeats. If the edit cancels a check before Mini sends anything, the other values keep their result badges. Choose **Discard** to restore the previous value and its badge. If a request is already in progress, it can finish while your new text stays pending.
 
 Repeats also stop when you change the selected targets, start a manual request, confirm **Reset**, choose **Check again**, suspend Windows or exit Mini. Waking the computer or reopening Mini does not restart the schedule.
 

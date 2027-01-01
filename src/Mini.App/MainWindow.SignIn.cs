@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Controls.Primitives;
 using UxtuMini.Core;
 using UxtuMini.Platform;
 
@@ -163,17 +164,17 @@ public partial class MainWindow
         bool voltage = shown?.Core != null || shown?.Cache != null;
         var targets = OfferedTargets();
         bool available = targets != new TuneRequest();
-        bool unlocked = !busy && !suspended && !checkingStartup && !updatingReapply;
+        bool unlocked = (!busy || checkingRepeat) && !suspended && !checkingStartup && !updatingReapply;
         bool canEnable = StartupReady && !DiscardButton.IsEnabled;
         bool enabled = active != null || choosingReapply;
         // Keep the user's click visible until the journal confirms or rejects it.
-        if (!updatingReapply)
+        if (!updatingReapply && pendingReapplyChange == null)
         {
             ReapplySwitch.IsChecked = enabled;
             ReapplyTemperature.IsChecked = thermal;
             ReapplyVoltage.IsChecked = voltage;
         }
-        ResetButton.IsEnabled = unlocked && resetToken != null;
+        ResetButton.IsEnabled = !busy && unlocked && resetToken != null;
         ResetButton.ToolTip = resetToken == null ? resetBlockedReason ?? "No saved CPU settings to clear." :
             "Clear Mini’s saved CPU values and sign-in selections, then restart Windows.";
         ReapplySwitch.IsEnabled = unlocked && (enabled || CanStartReapply(targets));
@@ -206,14 +207,20 @@ public partial class MainWindow
     }
 
     private bool schedulerAvailable;
-    private async void SetReapply(object sender, RoutedEventArgs e)
+    private void SetReapply(object sender, RoutedEventArgs e)
+    {
+        if (sender is ToggleButton { IsEnabled: true } toggle)
+            SaveWhenReady(() => SaveReapply(toggle == ReapplySwitch), addingTarget: toggle.IsChecked == true);
+        else ShowReapply();
+    }
+
+    private async void SaveReapply(bool master)
     {
         if (Stopping || signInServices == null || updatingReapply || busy || suspended || checkingStartup)
         {
             ShowReapply();
             return;
         }
-        bool master = sender == ReapplySwitch;
         bool pausing = master && ReapplySwitch.IsChecked != true;
         bool starting = master && !pausing;
         var targets = OfferedTargets();

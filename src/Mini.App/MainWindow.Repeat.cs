@@ -14,6 +14,8 @@ public partial class MainWindow
     // Only the process that completed the sign-in request can start a timer.
     private SignInPlan? appliedAtSignIn;
     private CancellationTokenSource? repeatDelay;
+    private bool checkingRepeat;
+    private Action? pendingReapplyChange;
     private const string DesktopUnavailable = "Waiting for the Windows desktop to unlock.";
     private string? repeatWaitingReason, repeatStoppedReason;
 
@@ -131,12 +133,21 @@ public partial class MainWindow
                     SetRepeatProgress(DesktopUnavailable);
                     continue;
                 }
-                // CPU inputs stay enabled throughout. Action buttons can be
-                // temporarily disabled. Restore their focus only if the user
-                // stayed in this window and hasn't moved to another control.
+                // CPU inputs and sign-in controls stay enabled throughout.
+                // Other actions such as Reset can be temporarily disabled.
                 var focused = IsKeyboardFocusWithin ? Keyboard.FocusedElement as UIElement : null;
-                bool completed = await SubmitAsync(plan.Targets, plan, token, repeating: true);
-                if (!Stopping && !suspended && IsActive && focused is { IsEnabled: true, IsVisible: true } &&
+                bool completed;
+                checkingRepeat = true;
+                try { completed = await SubmitAsync(plan.Targets, plan, token, repeating: true); }
+                finally
+                {
+                    checkingRepeat = false;
+                    var change = pendingReapplyChange;
+                    pendingReapplyChange = null;
+                    change?.Invoke();
+                }
+                if (!token.IsCancellationRequested && !Stopping && !suspended && IsActive &&
+                    focused is { IsEnabled: true, IsVisible: true } &&
                     (Keyboard.FocusedElement == null || Keyboard.FocusedElement == this))
                     focused.Focus();
                 if (!completed)
@@ -164,12 +175,53 @@ public partial class MainWindow
         }
     }
 
-    private async void ChangeInterval(object sender, SelectionChangedEventArgs e)
+    // Keep keyboard focus during the check. If the user actually changes
+    // consent, veto any unsent request and serialize the save after completion.
+    private void SaveWhenReady(Action save, bool addingTarget = false)
+    {
+        if (!checkingRepeat)
+        {
+            save();
+            return;
+        }
+        if (pendingReapplyChange != null) return;
+        var plan = approval;
+        // A newly selected value must still be the one the user saw. Losing
+        // an unrelated reading must never prevent pausing or removing consent.
+        var offered = addingTarget ? OfferedTargets() : null;
+        int generation = powerGeneration;
+        pendingReapplyChange = () =>
+        {
+            ReapplyPanel.IsEnabled = true;
+            if (!Stopping && !suspended && !busy && !checkingStartup && powerGeneration == generation &&
+                approval == plan && (offered == null || OfferedTargets() == offered && !DiscardButton.IsEnabled))
+                save();
+            else
+            {
+                if (!Stopping && repeatDelay != null)
+                {
+                    const string reason = "Mini couldn’t save the sign-in change. Check your selection and try again.";
+                    StopRepeating(reason);
+                    Notice(reason);
+                }
+                RefreshReapplySeconds();
+                ShowReapply();
+            }
+        };
+        ReapplyPanel.IsEnabled = false;
+        repeatDelay?.Cancel();
+    }
+
+    private void ChangeInterval(object sender, SelectionChangedEventArgs e)
     {
         int index = ReapplySeconds.SelectedIndex;
         if (!ready || Stopping || index < 0 || !ReapplySeconds.IsEnabled) return;
         int seconds = SignInPlan.RepeatIntervals[index];
-        if (prefs.ReapplySeconds == seconds) return;
+        if (prefs.ReapplySeconds != seconds) SaveWhenReady(() => SaveInterval(seconds));
+    }
+
+    private async void SaveInterval(int seconds)
+    {
         prefs.ReapplySeconds = seconds;
         var previous = approval;
         bool reschedule = previous != null && previous == appliedAtSignIn;
