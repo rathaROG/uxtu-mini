@@ -40,7 +40,7 @@ internal static class OverlayMasterCases
                 using var restarted = new OverlayController(owner, Reload(options), true, "Demo CPU");
                 restarted.Start();
                 Check(restarted.Options == options && restarted.IsVisible == (enabled && startup) &&
-                    restarted.Options.ShortcutsEnabled == (enabled && shortcuts) && !restarted.ContentsHidden,
+                    restarted.Options.ShortcutsEnabled == (enabled && shortcuts) && !restarted.IsCompactView,
                     $"Restart with overlay={enabled}, show on startup={startup}, global shortcuts={shortcuts}");
             }
 
@@ -50,41 +50,43 @@ internal static class OverlayMasterCases
             controller.Start();
             controller.SetEnabled(false);
             controller.Toggle();
-            controller.ToggleContents();
-            controller.Preview(true);
-            Check(!controller.IsVisible && !controller.ContentsHidden && controller.Options == off && saves == 0,
-                "Preview, toggle and repeated disable cannot wake the disabled overlay");
+            controller.ToggleView();
+            Check(!controller.IsVisible && !controller.IsCompactView && controller.Options == off && saves == 0,
+                "The shortcuts and repeated disable cannot wake the disabled overlay");
 
-            controller.SetOptions(legacy with { Enabled = false });
+            var custom = legacy with { Readings = Metric.GpuPower };
+            controller.SetOptions(custom with { Enabled = false });
             Check(!controller.IsVisible && !controller.Options.Enabled && saves == 1,
                 "Editing options while off does not activate the overlay");
             controller.SetEnabled(true);
             controller.SetEnabled(true);
-            Check(controller.IsVisible && controller.Options == legacy && saves == 2,
+            Check(controller.IsVisible && controller.Options == custom && saves == 2,
                 "Explicit enable shows immediately without changing the startup preference or saving twice");
-            controller.ToggleContents();
-            var quiet = legacy with { GlobalShortcuts = false, Position = Corner.TopCenter };
+            controller.ToggleView();
+            Check(controller.IsVisible && controller.IsCompactView && saves == 2,
+                "Compact view leaves visibility and saved preferences alone");
+            var quiet = custom with { GlobalShortcuts = false, Position = Corner.TopCenter };
             controller.SetOptions(quiet);
             controller.SetOptions(quiet);
-            Check(controller.IsVisible && controller.ContentsHidden && !controller.Options.ShortcutsEnabled &&
-                controller.Options == quiet && saves == 3, "Shortcut and position edits preserve hidden contents");
+            Check(controller.IsVisible && !controller.IsCompactView && !controller.Options.ShortcutsEnabled &&
+                controller.DisplayOptions == quiet && saves == 3, "Disabling shortcuts restores the saved readings");
             controller.SetEnabled(false);
-            Check(!controller.IsVisible && !controller.ContentsHidden && saves == 4 &&
+            Check(!controller.IsVisible && !controller.IsCompactView && saves == 4 &&
                 Reload(controller.Options) == (quiet with { Enabled = false }),
                 "Disable hides the overlay and resets only transient state");
             controller.SetEnabled(true);
-            Check(controller.IsVisible && !controller.ContentsHidden && controller.Options == quiet && saves == 5,
+            Check(controller.IsVisible && !controller.IsCompactView && controller.Options == quiet && saves == 5,
                 "Enabling again does not restore disabled global shortcuts");
             controller.Toggle();
-            controller.ToggleContents();
-            Check(!controller.IsVisible && !controller.ContentsHidden && controller.Options == quiet && saves == 5,
+            controller.ToggleView();
+            Check(!controller.IsVisible && !controller.IsCompactView && controller.Options == quiet && saves == 5,
                 "Hiding the overlay is temporary and does not change the master switch");
             controller.SetOptions(quiet with { GlobalShortcuts = true, ShowOnStartup = true });
             Check(!controller.IsVisible && controller.Options.ShortcutsEnabled && saves == 6,
                 "Enabling shortcuts and startup visibility does not open a hidden overlay");
             using var next = new OverlayController(owner, Reload(controller.Options), true, "Demo CPU");
             next.Start();
-            Check(next.IsVisible && !next.ContentsHidden && next.Options.Position == Corner.TopCenter,
+            Check(next.IsVisible && !next.IsCompactView && next.Options.Position == Corner.TopCenter,
                 "The next launch follows saved startup visibility and position");
         }
         finally { owner.Close(); }

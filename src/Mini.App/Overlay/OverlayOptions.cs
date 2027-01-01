@@ -24,7 +24,7 @@ public enum Metric
 }
 
 // Position is stored numerically in preferences.json. Keep existing values stable.
-public enum Corner { TopLeft = 0, TopRight = 1, BottomLeft = 2, BottomRight = 3, TopCenter = 4 }
+public enum Corner { TopLeft = 0, TopRight = 1, BottomLeft = 2, BottomRight = 3, TopCenter = 4, BottomCenter = 5 }
 
 public sealed record OverlayOptions
 {
@@ -39,7 +39,7 @@ public sealed record OverlayOptions
     public int MaxWidthPercent { get; init; } = 50;
     public int EdgeMarginPx { get; init; } = 16;
     public int ScalePercent { get; init; } = 100;
-    public int OpacityPercent { get; init; } = 50;
+    public int OpacityPercent { get; init; } = 70;
     public Corner Position { get; init; }
     public Metric Readings { get; init; } = Metric.Default;
     public bool DedicatedGpuOnly { get; init; }

@@ -126,31 +126,22 @@ Open the graph icon beside Settings. **Enable overlay** starts off. Turning it o
 
 - **Show overlay** changes visibility now. The tray’s **Toggle overlay** command also works while Mini is minimized.
 - **Show when Mini starts** is off by default. Turn it on to show the overlay on future launches. It does not start Mini with Windows.
-- **Enable global shortcuts** defaults to on when the feature is enabled. Turn shortcuts off to keep your bindings and use the on-screen controls. When the overlay is hidden, **Preview** under Display lets you try it without enabling shortcuts.
+- **Enable global shortcuts** defaults to on when the feature is enabled. Turning shortcuts off keeps your bindings. You can still use **Show overlay** and the tray command.
+
+While the Game overlay page is active and the overlay is visible, **SAMPLE** marks example readings so you can check the layout without running a game. Switch to a game, leave this page or minimize Mini to see live readings. A dash in the live overlay means the reading is unavailable.
 
 | Default shortcut | Action |
 | --- | --- |
 | **Ctrl+Shift+F9** | Show or hide the overlay. |
-| **Ctrl+Shift+F10** | Temporarily hide or restore the readings while the overlay is on. This shortcut is inactive when you turn the overlay off with **Ctrl+Shift+F9**. |
+| **Ctrl+Shift+F10** | Switch between the four compact readings and your own selection. This shortcut is active only when the overlay is visible and your selection differs from the compact set. |
+
+Compact view leaves your saved readings intact. Press the shortcut again to restore them. Hiding the overlay, turning off shortcuts or editing the selection also ends compact view.
 
 To rebind a shortcut, click its button under **Enable global shortcuts** and press a different combination. Use F1–F24 or a letter or digit with Ctrl or Alt. Shift is optional. For F1–F12 alone or with Shift, press the combination twice to confirm global capture. Escape cancels. If Windows reports a conflict, choose a different combination.
 
-### Display
-
-The overlay follows the foreground window’s monitor. **Reset display and position** restores the defaults below and keeps your readings, GPU choice and shortcuts.
-
-| Control | Default | Effect |
-| --- | --- | --- |
-| Position | Top left | Choose any corner or **Top center**. |
-| Max width | 50% | 10–100% of the display width. Short rows stay compact. Extra readings wrap onto centered rows. Mini allows for side margins and shrinks the overlay if necessary to fit the work area. |
-| Edge margin | 16 px | 5–500 physical pixels from the top or bottom of the work area. Mini reduces the gap temporarily if the overlay would go off-screen. |
-| Scale | 100% | 50–200% of the normal content size. |
-| Opacity | 50% | 25–100%. Windows high contrast keeps the display opaque. |
-| Refresh | 500 ms | 100–5,000 ms between display updates. Hardware sensors normally refresh about once a second. |
-
 ### Readings
 
-Select at least one reading. **Use compact set** restores the four defaults in bold and hides the optional device names.
+Select at least one reading. **Reset readings** replaces your selection with the four defaults in bold and hides the optional device names. Your GPU choice stays the same.
 
 | Group | Available readings |
 | --- | --- |
@@ -159,9 +150,28 @@ Select at least one reading. **Use compact set** restores the four defaults in b
 | GPU | GPU name, **Temperature**, Usage, Clock, Power, VRAM, Power graph |
 | System | RAM, Battery charge, Time left, Battery power |
 
-**Dedicated only** is off by default. Mini follows the busiest GPU by reported load. Turn it on to restrict selection to adapters Mini can identify as dedicated. All GPU readings refer to the same adapter. This affects monitoring only. A dash means no reading is available.
+**Dedicated only** is off by default. Mini follows the busiest GPU by reported load. Turn it on to restrict selection to adapters Mini can identify as dedicated. All GPU readings refer to the same adapter. This affects monitoring only.
 
-Frame statistics use Windows event tracing for the foreground process and can work without PawnIO. The low FPS readings cover up to five seconds. If the trace stops, hide and show the overlay to retry. If exclusive fullscreen hides the overlay, try borderless or windowed mode. Mini does not inject code into games. In-game compatibility and FPS accuracy remain unverified.
+Frame statistics use Windows event tracing for the foreground process and can work without PawnIO.
+
+- **FPS** and **Frame time** reflect the last half-second of frames.
+- **Frame graph** plots the slowest frame in each second, in milliseconds. A spike means a longer wait between frames. The graph covers up to a minute, even when **Refresh** is slower than once a second.
+- **1% low FPS** uses up to five seconds of frames. **0.1% low FPS** uses up to 30 seconds. Both build up as frames arrive and start over when you switch windows.
+
+If the trace stops, hide and show the overlay to retry. If exclusive fullscreen hides the overlay, try borderless or windowed mode. Mini does not inject code into games. In-game compatibility and FPS accuracy remain unverified.
+
+### Display
+
+The overlay follows the active window’s monitor. When the window covers the entire monitor, Mini measures margins from the screen edges. On the desktop, Mini leaves room for the taskbar. **Reset display and position** restores the defaults below and keeps your readings, GPU choice and shortcuts.
+
+| Control | Default | Effect |
+| --- | --- | --- |
+| Position | Top left | Choose left, center or right along the top or bottom edge. |
+| Max width | 50% | 10–100% of the display width. Mini groups readings by device and wraps them onto centered rows. A device label repeats if its readings need more than one row. |
+| Edge margin | 16 px | 5–500 physical pixels from the selected top or bottom edge. Mini reduces the gap if necessary to stay on screen. |
+| Scale | 100% | 50–200% of the normal content size. |
+| Background | 70% | 25–100% background opacity. Text and graphs stay fully opaque. Upgrades keep your saved percentage. Windows high contrast keeps the entire overlay opaque. |
+| Refresh | 500 ms | 100–5,000 ms between display updates. Hardware sensors normally refresh about once a second. |
 
 ## Settings and troubleshooting
 

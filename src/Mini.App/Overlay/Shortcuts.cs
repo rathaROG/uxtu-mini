@@ -49,27 +49,27 @@ internal readonly record struct Shortcut(ModifierKeys Modifiers, Key Key)
 
 internal sealed class Shortcuts : IDisposable
 {
-    private const int WindowId = 0x4D01, ContentsId = 0x4D02;
+    private const int WindowId = 0x4D01, ViewId = 0x4D02;
     private readonly HwndSource _source;
-    private readonly Action _toggle, _toggleContents;
-    private bool _window, _contents;
+    private readonly Action _toggle, _toggleView;
+    private bool _window, _view;
 
-    public Shortcuts(Window owner, Action toggle, Action toggleContents)
+    public Shortcuts(Window owner, Action toggle, Action toggleView)
     {
         _toggle = toggle;
-        _toggleContents = toggleContents;
+        _toggleView = toggleView;
         _source = HwndSource.FromHwnd(new WindowInteropHelper(owner).EnsureHandle());
         _source.AddHook(OnMessage);
     }
 
-    public string? Register(OverlayOptions options, bool visible)
+    public string? Register(OverlayOptions options, bool enableViewShortcut)
     {
         Clear();
         if (!options.ShortcutsEnabled) return null;
         _window = Register(WindowId, options.VisibilityShortcut);
-        _contents = visible && Register(ContentsId, options.ContentsShortcut);
+        _view = enableViewShortcut && Register(ViewId, options.ContentsShortcut);
         string? failed = !_window ? options.VisibilityShortcut :
-            visible && !_contents ? options.ContentsShortcut : null;
+            enableViewShortcut && !_view ? options.ContentsShortcut : null;
         return failed is null ? null : $"{failed} is unavailable. Choose a different overlay shortcut.";
     }
 
@@ -83,7 +83,7 @@ internal sealed class Shortcuts : IDisposable
         if (message == 0x0312) // WM_HOTKEY
         {
             if (id == WindowId && _window) { handled = true; _toggle(); }
-            if (id == ContentsId && _contents) { handled = true; _toggleContents(); }
+            if (id == ViewId && _view) { handled = true; _toggleView(); }
         }
         return IntPtr.Zero;
     }
@@ -93,9 +93,9 @@ internal sealed class Shortcuts : IDisposable
         if (!_source.IsDisposed)
         {
             if (_window) UnregisterHotKey(_source.Handle, WindowId);
-            if (_contents) UnregisterHotKey(_source.Handle, ContentsId);
+            if (_view) UnregisterHotKey(_source.Handle, ViewId);
         }
-        _window = _contents = false;
+        _window = _view = false;
     }
 
     public void Dispose()

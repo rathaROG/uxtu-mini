@@ -66,6 +66,9 @@ internal static class Program
         ColorVibes();
         checks += OverlayOrderCases.Run();
         checks += OverlayMasterCases.Run();
+        checks += OverlayModeCases.Run();
+        checks += OverlayHudCases.Run();
+        checks += FrameTimingCases.Run();
         checks += TrayStatusCases.Run();
         checks += ReviewCases.Run();
         checks += PatchCases.Run();
@@ -198,21 +201,19 @@ internal static class Program
                 Check(prefs.Overlay is { Enabled: true, ShowOnStartup: false, GlobalShortcuts: false } &&
                     editor.OverlaySwitch.IsChecked == false && editor.AtStartup.IsEnabled &&
                     editor.WindowRow.Visibility == Visibility.Collapsed && editor.ContentsRow.Visibility == Visibility.Collapsed &&
-                    editor.PreviewButton.IsVisible && editor.PreviewButton.IsEnabled,
-                    "Disabling shortcuts hides both bindings while leaving startup and preview available");
+                    editor.OverlaySwitch.IsEnabled && editor.FindName("PreviewButton") == null,
+                    "Disabling shortcuts keeps a single visibility control and independent startup choice");
                 Set(editor.AtStartup, true);
                 Check(prefs.Overlay is { Enabled: true, ShowOnStartup: true, GlobalShortcuts: false } &&
                     editor.OverlaySwitch.IsChecked == false, "Choosing next startup does not show the current HUD");
                 Set(editor.AtStartup, false);
-                var beforePreview = prefs.Overlay;
-                Click(editor.PreviewButton);
-                Check(editor.OverlaySwitch.IsChecked == true && editor.PreviewButton.Content.Equals("End preview") &&
-                    prefs.Overlay == beforePreview,
-                    "Preview can show the HUD without saving any new settings");
-                Click(editor.PreviewButton);
-                Check(editor.OverlaySwitch.IsChecked == false && editor.PreviewButton.Content.Equals("Preview") &&
-                    prefs.Overlay == beforePreview,
-                    "Ending preview keeps shortcuts off and startup hidden");
+                var shortcutsOff = prefs.Overlay;
+                Set(editor.OverlaySwitch, true);
+                Check(editor.OverlaySwitch.IsChecked == true && prefs.Overlay == shortcutsOff,
+                    "Show overlay works without enabling shortcuts or saving settings");
+                Set(editor.OverlaySwitch, false);
+                Check(editor.OverlaySwitch.IsChecked == false && prefs.Overlay == shortcutsOff,
+                    "Hiding the overlay keeps shortcuts and startup visibility off");
                 Set(editor.Enable, true);
                 var hiddenOptions = prefs.Overlay;
                 Check(hiddenOptions is { Enabled: true, GlobalShortcuts: true, ShowOnStartup: false,
@@ -239,6 +240,10 @@ internal static class Program
                 Check(gpu.IsChecked == true && readings.Count(c => c.IsChecked == true) == 4, "GPU temperature checked by default");
                 var cpuName = readings.Single(c => c.Content.ToString() == "CPU name");
                 var gpuName = readings.Single(c => c.Content.ToString() == "GPU name");
+                Check(readings.Single(c => c.Content is "1% low FPS").ToolTip is "1% low FPS over the last 5 seconds" &&
+                    readings.Single(c => c.Content is "0.1% low FPS").ToolTip is "0.1% low FPS over the last 30 seconds" &&
+                    readings.Single(c => c.Content is "Frame graph").ToolTip is string help && help.Contains("slowest frame each second"),
+                    "Frame tooltips distinguish both low FPS windows and per-second peaks");
                 Check(cpuName.IsChecked == false && gpuName.IsChecked == false && editor.DedicatedGpu.IsChecked == false,
                     "Both names default off and Auto is selected");
                 var card = (Border)((StackPanel)editor.Groups.Parent).Parent;
@@ -247,19 +252,24 @@ internal static class Program
                 {
                     w.Width = width;
                     w.UpdateLayout();
-                    w.DetailScroll.ScrollToEnd();
+                    w.DetailScroll.ScrollToVerticalOffset(editor.ShowPanel.ActualHeight);
                     w.UpdateLayout();
                     string suffix = width == 460 ? "-compact" : "";
                     Draw(w, "overlay-readings-page" + suffix, width: width);
+                    CheckReadingLayout(editor, card, width);
                     DrawElement(card, w.Background, "overlay-readings" + suffix,
                         (int)Math.Ceiling(card.DesiredSize.Height), (int)Math.Round(card.ActualWidth));
-                    CheckReadingLayout(editor, card, width);
                 }
                 w.Width = originalWidth;
                 w.DetailScroll.ScrollToHome();
                 w.UpdateLayout();
                 Set(cpuName, true);
-                Check(prefs.Overlay.Readings == (Metric.Default | Metric.CpuName), "CPU name only");
+                Check(prefs.Overlay.Readings == (Metric.Default | Metric.CpuName) && editor.ViewHint.Visibility == Visibility.Collapsed,
+                    "Adding CPU name makes the compact shortcut available");
+                Set(editor.OverlaySwitch, false);
+                Check(editor.ViewHint.Text == "Show overlay to use" && editor.ContentsKey.IsEnabled,
+                    "A hidden HUD explains how to activate the compact shortcut while allowing rebinding");
+                Set(editor.OverlaySwitch, true);
                 Set(gpuName, true);
                 editor.DedicatedGpu.IsChecked = true;
                 editor.DedicatedGpu.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -273,17 +283,31 @@ internal static class Program
                 gpu.IsChecked = false;
                 gpu.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Check(!prefs.Overlay.Readings.HasFlag(Metric.GpuTemperature), "GPU temperature can be deselected");
-                Click(editor.CompactButton);
-                Check(gpu.IsChecked == true && prefs.Overlay.Readings == Metric.Default, "Compact set restores all four readings");
+                Click(editor.ResetReadingsButton);
+                Check(gpu.IsChecked == true && prefs.Overlay.Readings == Metric.Default && editor.ViewHint.IsVisible &&
+                    editor.ViewHint.Text == "Needs custom readings" && editor.ContentsKey.IsEnabled,
+                    "Reset readings restores all four defaults and explains when the compact shortcut is available");
                 Check(cpuName.IsChecked == false && gpuName.IsChecked == false && prefs.Overlay.DedicatedGpuOnly,
-                    "Compact set hides both names without switching GPU");
+                    "Reset readings hides both names without switching GPU");
                 editor.DedicatedGpu.IsChecked = false;
                 editor.DedicatedGpu.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Check(!prefs.Overlay.DedicatedGpuOnly, "Return to Auto");
                 var positions = editor.Corners.Children.OfType<Button>().ToArray();
-                Check(positions.Length == 5 && (Corner)positions[1].Tag == Corner.TopCenter, "Top center beside top left");
-                Click(positions[1]);
-                Check(prefs.Overlay.Position == Corner.TopCenter && editor.Alpha.Value == 50, "Select top center and use default opacity");
+                Check(positions.Select(b => (Corner)b.Tag).SequenceEqual(new[] { Corner.TopLeft, Corner.TopCenter,
+                    Corner.TopRight, Corner.BottomLeft, Corner.BottomCenter, Corner.BottomRight }),
+                    "All six overlay positions follow their screen locations");
+                var beforePosition = prefs.Overlay;
+                foreach (var button in positions)
+                {
+                    Click(button);
+                    Check(prefs.Overlay == (beforePosition with { Position = (Corner)button.Tag }) &&
+                        positions.Single(b => System.Windows.Automation.AutomationProperties.GetItemStatus(b) == "Selected") == button,
+                        $"Only {button.Content} is selected and saved");
+                }
+                Click(positions[4]);
+                Check(prefs.Overlay.Position == Corner.BottomCenter && editor.Alpha.Value == 70 &&
+                    System.Windows.Automation.AutomationProperties.GetName(editor.Alpha) == "Background opacity in percent",
+                    "Bottom center and the default background opacity appear in the editor");
                 Check(editor.WidthLimit is { Minimum: 10, Maximum: 100, Value: 50, SmallChange: 1 } &&
                     editor.EdgeMargin is { Minimum: 5, Maximum: 500, Value: 16, SmallChange: 1 },
                     "Display sliders use the full width and edge margin ranges with fine adjustment");
@@ -293,7 +317,17 @@ internal static class Program
                 editor.EdgeMargin.Value = 48;
                 Check(prefs.Overlay == (beforeSize with { MaxWidthPercent = 70, EdgeMarginPx = 48 }),
                     "Changing edge margin preserves the width and all other settings");
-                Draw(w, "overlay-display-controls");
+                foreach (int width in new[] { 460, 576 })
+                {
+                    w.Width = width;
+                    w.UpdateLayout();
+                    w.DetailScroll.ScrollToEnd();
+                    w.UpdateLayout();
+                    Draw(w, width == 460 ? "overlay-display-controls-compact" : "overlay-display-controls", width: width);
+                }
+                w.Width = originalWidth;
+                w.DetailScroll.ScrollToHome();
+                w.UpdateLayout();
                 editor.Alpha.Value = 78;
                 Check(prefs.Overlay.OpacityPercent == 78, "Change opacity");
                 Set(editor.Enable, false);
@@ -307,17 +341,13 @@ internal static class Program
                 Set(w.OverlayMaster, true);
                 Check(prefs.Overlay == savedOverlay && editor.OverlaySwitch.IsChecked == true &&
                     editor.WidthLimit is { Value: 70, IsEnabled: true } && editor.EdgeMargin is { Value: 48, IsEnabled: true } &&
-                    editor.Alpha.Value == 78 && !editor.PreviewButton.IsVisible,
-                    "Re-enabling restores display options without starting a preview or re-enabling shortcuts");
-                Set(editor.OverlaySwitch, false);
-                Check(editor.PreviewButton.IsVisible && editor.PreviewButton.IsEnabled &&
-                    editor.PreviewButton.Content.Equals("Preview"), "Preview remains available after hiding the overlay");
-                Set(editor.OverlaySwitch, true);
+                    editor.Alpha.Value == 78 && editor.Enable.IsChecked == false,
+                    "Re-enabling restores display options and keeps shortcuts off");
                 Click(editor.ResetDisplayButton);
-                Check(prefs.Overlay is { Position: Corner.TopLeft, OpacityPercent: 50, Enabled: true,
+                Check(prefs.Overlay is { Position: Corner.TopLeft, OpacityPercent: 70, Enabled: true,
                     MaxWidthPercent: 50, EdgeMarginPx: 16, ShowOnStartup: true, GlobalShortcuts: false } &&
-                    editor.WidthLimit.Value == 50 && editor.EdgeMargin.Value == 16,
-                    "Reset display restores max width and edge margin while keeping visibility preferences");
+                    editor.WidthLimit.Value == 50 && editor.EdgeMargin.Value == 16 && editor.Alpha.Value == 70,
+                    "Reset display restores the position and sliders while keeping visibility preferences");
             }
             Click(w.OverlayButton);
             Check(!editor.OverlaySwitch.IsVisible && !w.OverlayMaster.IsVisible && w.Home.IsVisible && adapter.Count == 0,
@@ -404,7 +434,8 @@ internal static class Program
             Equals(editor.ContentsKey.Content, original.ContentsShortcut), "Recording F13 changes only visibility");
 
         Click(editor.ContentsKey);
-        Check(editor.ContentsKey.Content is "Press keys…", "The contents shortcut button enters recording mode");
+        Check(editor.ContentsKey.Content is "Press keys…" && editor.ViewHint.Text == "Needs custom readings",
+            "The compact shortcut can be recorded with the default readings selected");
         Press(editor.ContentsKey, Key.F13);
         Check(editor.ShortcutError.Visibility == Visibility.Visible && !string.IsNullOrWhiteSpace(editor.ShortcutError.Text) &&
             prefs.Overlay == rebound, "A duplicate shortcut explains the conflict without saving it");
@@ -461,11 +492,11 @@ internal static class Program
     {
         Check(window.OverlayMaster.IsEnabled && window.OverlayMaster.IsChecked == false &&
             !window.EditorHost.IsEnabled && !editor.OverlaySwitch.IsEnabled && editor.OverlaySwitch.IsChecked == false &&
-            !editor.Enable.IsEnabled && !editor.AtStartup.IsEnabled && !editor.PreviewButton.IsEnabled &&
+            !editor.Enable.IsEnabled && !editor.AtStartup.IsEnabled && !editor.Corners.IsEnabled &&
             !editor.WidthLimit.IsEnabled && !editor.EdgeMargin.IsEnabled &&
             !editor.Scale.IsEnabled && !editor.Alpha.IsEnabled && !editor.Refresh.IsEnabled &&
             !editor.Groups.IsEnabled && !editor.DedicatedGpu.IsEnabled && !editor.WindowKey.IsEnabled && !editor.ContentsKey.IsEnabled,
-            "The disabled master stops the HUD and locks the whole editor, including preview");
+            "The disabled master stops the HUD and locks the whole editor");
     }
 
     internal static void Draw(MainWindow w, string name, int? height = null, int width = 576)
@@ -508,6 +539,18 @@ internal static class Program
                 Left(w.OverlayMaster) + w.OverlayMaster.ActualWidth <= width,
                 $"{name}: the overlay master fits to the right of the page title");
             var editor = (OverlayEditor)w.EditorHost.Content;
+            Check(Middle(editor.ShowPanel) < Middle(editor.ReadingsSummary) &&
+                Middle(editor.SystemFields) < Middle(editor.Corners) && editor.ResetReadingsButton.Content is "Reset readings",
+                $"{name}: readings sit between the visibility controls and display options");
+            var positions = editor.Corners.Children.OfType<Button>().ToArray();
+            Check(editor.Corners is { Rows: 2, Columns: 3 } && positions.Length == 6 &&
+                positions.All(b => b.ActualHeight >= 39 && Math.Abs(b.ActualWidth - positions[0].ActualWidth) <= 1) &&
+                Enumerable.Range(0, 3).All(i => Math.Abs(Left(positions[i]) - Left(positions[i + 3])) <= 1 &&
+                    Math.Abs(Middle(positions[i]) - Middle(positions[0])) <= 1 &&
+                    Math.Abs(Middle(positions[i + 3]) - Middle(positions[3])) <= 1) &&
+                Middle(positions[3]) > Middle(positions[0]) + 39 &&
+                Left(positions[0]) >= Left(editor.ShowPanel) && Right(positions[5]) <= Right(editor.ShowPanel),
+                $"{name}: six positions fit in two aligned rows at {width}");
             Slider[] sliders = [editor.WidthLimit, editor.EdgeMargin, editor.Scale, editor.Alpha, editor.Refresh];
             Check(sliders.All(slider => slider.ActualWidth > 0 && Math.Abs(Left(slider) - Left(editor.Scale)) <= 1 &&
                 Math.Abs(Right(slider) - Right(editor.Scale)) <= 1), $"{name}: all display sliders align");
@@ -515,7 +558,8 @@ internal static class Program
             foreach (var (slider, title, expected) in new[]
             {
                 (editor.WidthLimit, "Max width", $"{editor.WidthLimit.Value:0}%"),
-                (editor.EdgeMargin, "Edge margin", $"{editor.EdgeMargin.Value:0} px")
+                (editor.EdgeMargin, "Edge margin", $"{editor.EdgeMargin.Value:0} px"),
+                (editor.Alpha, "Background", $"{editor.Alpha.Value:0}%")
             })
             {
                 var texts = display.Children.OfType<TextBlock>().Where(t => Grid.GetRow(t) == Grid.GetRow(slider));
@@ -543,7 +587,7 @@ internal static class Program
             if (shortcuts)
             {
                 Check(editor.WindowRow.Children.OfType<TextBlock>().Any(label => label.Text == "Show or hide overlay") &&
-                    editor.ContentsRow.Children.OfType<TextBlock>().Any(label => label.Text == "Toggle contents") &&
+                    ((StackPanel)editor.ViewHint.Parent).Children.OfType<TextBlock>().Any(label => label.Text == "Toggle compact view") &&
                     Middle(editor.OverlaySwitch) < Middle(editor.Enable) && Middle(editor.Enable) < Middle(editor.WindowKey) &&
                     Middle(editor.WindowKey) < Middle(editor.ContentsKey) && Middle(editor.ContentsKey) < Middle(editor.AtStartup),
                     $"{name}: both labelled shortcut buttons sit below global shortcuts and above the startup switch");
@@ -654,7 +698,16 @@ internal static class Program
                 Check(saved.Theme == "Light" && saved.ColorVibe == vibe.Name, "Persist " + vibe.Name);
             }
             File.WriteAllText(file, """{"Overlay":{"Position":4}}""");
-            Check(Preferences.ReadFrom(file).Overlay is { Position: Corner.TopCenter, OpacityPercent: 50 }, "Load top center and default opacity");
+            Check(Preferences.ReadFrom(file).Overlay is { Position: Corner.TopCenter, OpacityPercent: 70 }, "Load top center and default background opacity");
+            File.WriteAllText(file, """{"Overlay":{"Position":3,"OpacityPercent":50}}""");
+            Check(Preferences.ReadFrom(file).Overlay is { Position: Corner.BottomRight, OpacityPercent: 50 },
+                "Existing bottom right and explicitly saved 50% opacity survive an upgrade");
+            File.WriteAllText(file, """{"Overlay":{"Position":5,"OpacityPercent":1}}""");
+            Check(Preferences.ReadFrom(file).Overlay is { Position: Corner.BottomCenter, OpacityPercent: 25 },
+                "Bottom center has a new stable value and background opacity is clamped");
+            File.WriteAllText(file, """{"Overlay":{"Position":6,"OpacityPercent":110}}""");
+            Check(Preferences.ReadFrom(file).Overlay is { Position: Corner.TopLeft, OpacityPercent: 100 },
+                "Unknown positions and excessive opacity use safe display values");
             Check(Preferences.ReadFrom(file).Overlay is { Readings: Metric.Default, DedicatedGpuOnly: false, GlobalShortcuts: true },
                 "Existing preferences start with names off, Auto and global shortcuts selected");
             var names = new OverlayOptions { Readings = Metric.GpuName | Metric.CpuName, DedicatedGpuOnly = true,
@@ -905,9 +958,9 @@ internal static class Program
         Draw(w, "overlay-settings-compact", width: 460);
         Draw(w, "editor", 750);
         Check(editor.OverlaySwitch.IsChecked == true && editor.AtStartup.IsChecked == true &&
-            editor.Enable.IsChecked == false && editor.PreviewButton.Visibility == Visibility.Collapsed &&
+            editor.Enable.IsChecked == false &&
             prefs.Overlay is { Enabled: true, GlobalShortcuts: false, ShowOnStartup: true },
-            "Reopening and enabling restores choices without labelling the live overlay a preview");
+            "Reopening and enabling restores the startup and shortcut choices");
         w.Navigate(null);
         Check(calls.Count == 0 && w.ApplyButton.IsEnabled, "Navigation preserves pending changes without applying");
         Click(w.DiscardButton);
@@ -2170,15 +2223,13 @@ internal static class Program
         var hud = new OverlayHud("Intel Core i7-8750H");
         var bar = (Border)((Viewbox)hud.Content).Child;
         hud.Update(new OverlayOptions(), SensorData.Demo, new FrameSample(144, 6.94, 122, 91), "DXGI");
-        Check(hud.Opacity == (SystemParameters.HighContrast ? 1 : 0.5), "HUD applies the default unless high contrast is active");
+        Check(hud.Opacity == 1 && bar.Opacity == 1 && bar.Background.Opacity == (SystemParameters.HighContrast ? 1 : 0.7),
+            "The default 70% opacity applies to the background alone and high contrast remains opaque");
         bar.Measure(new Size(1000,300));
         Check(new OverlayOptions().Readings == (Metric.Fps | Metric.FrameTime | Metric.CpuTemperature | Metric.GpuTemperature),
             "Default metric set");
         Check(bar.DesiredSize.Width is > 400 and < 520 && bar.DesiredSize.Height is > 32 and < 90, "Compact HUD size");
-        // The off-screen preview renders the content independently of its native window.
-        bar.Opacity = hud.Opacity;
         DrawElement(bar, Brushes.Transparent, "overlay", (int)Math.Ceiling(bar.DesiredSize.Height), (int)Math.Ceiling(bar.DesiredSize.Width));
-        bar.Opacity = 1;
         var labels = ((WrapPanel)((StackPanel)bar.Child).Children[1]).Children.OfType<TextBlock>().ToArray();
         Check(labels.All(t => t.Visibility == Visibility.Collapsed), "No name row by default even with GPU temperature");
         var branded = new OverlayOptions { Readings = Metric.Default | Metric.CpuName | Metric.GpuName, DedicatedGpuOnly = true };
@@ -2207,8 +2258,8 @@ internal static class Program
     {
         foreach (var corner in Enum.GetValues<Corner>())
         {
-            bool bottom = corner is Corner.BottomLeft or Corner.BottomRight;
-            int expectedX = corner == Corner.TopCenter ? -1160 :
+            bool bottom = corner is Corner.BottomLeft or Corner.BottomCenter or Corner.BottomRight;
+            int expectedX = corner is Corner.TopCenter or Corner.BottomCenter ? -1160 :
                 corner is Corner.TopRight or Corner.BottomRight ? -416 : -1904;
             foreach (int margin in new[] { 5, 16, 48, 500 })
             {
@@ -2253,7 +2304,9 @@ internal static class Program
                 var left = LayoutInformation.GetLayoutSlot(row.First()).Left;
                 var right = LayoutInformation.GetLayoutSlot(row.Last()).Right;
                 Check(Math.Abs(left + right - strip.ActualWidth) < 1.5 && row.First().BorderBrush == null &&
-                    row.Skip(1).All(item => item.BorderBrush != null), "Wrapped rows are centered with internal dividers only");
+                    row.Skip(1).All(item => (item.BorderBrush == null) ==
+                        (((StackPanel)item.Child).Children[0].Visibility == Visibility.Collapsed)),
+                    "Wrapped rows are centered with dividers only between groups");
             }
             Check(Layout(options with { MaxWidthPercent = 100 }, 3440, 3440, 1440) == wide,
                 "A larger display limit does not stretch a short row");

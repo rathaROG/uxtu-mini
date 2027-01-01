@@ -750,7 +750,7 @@ public partial class MainWindow : Window
         string[] sensor = overlay.TemperatureText.Split('·');
         SensorLabel.Text = sensor[0].Trim();
         Temperature.Text = sensor[^1].Trim();
-        bool shown = overlay.IsVisible && !overlay.ContentsHidden;
+        bool shown = overlay.IsVisible;
         OverlayButton.SetResourceReference(ForegroundProperty, overlay.Error != null ? "WarningBrush" :
             shown || EditorHost.Visibility == Visibility.Visible ? "AccentBrush" : "SecondaryBrush");
         string state = shown ? "On" : "Off";

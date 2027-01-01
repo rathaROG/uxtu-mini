@@ -8,7 +8,7 @@ Use the [README](../README.md) for user steps and the [hardware guide](hardware.
 
 | Location | Role |
 | --- | --- |
-| `%LocalAppData%\UXTU Mini\preferences.json` | Per-user tray, close, theme, color, overlay, skip reminder and repeat interval preferences. Missing, invalid or oversized files fall back to defaults. |
+| `%LocalAppData%\UXTU Mini\preferences.json` | Per-user tray, close, theme, color, [overlay](overlay.md#visibility-and-capture), skip reminder and repeat interval preferences. Mini saves your chosen readings. Compact view and sample values are temporary. Missing, invalid or oversized files fall back to defaults. |
 | Task Scheduler `\UXTU Mini - <SID>` | **Start at Windows sign-in** reflects the actual task. [StartupTask](../src/Mini.App/Platform/StartupTask.cs) checks the source, user, trigger, principal, executable, working directory and `--startup` argument. It leaves mismatched tasks alone. |
 | `%ProgramData%\UXTU Mini\last-dispatch.json` | One machine-wide [SessionJournal](../src/Mini.App/Platform/SessionJournal.cs) entry. Saved inputs and consent require the matching Windows SID and full [CPU identity](../src/Mini.Core/Contracts.cs). A dispatch from another account can replace the record. A same-boot unresolved write blocks all accounts. |
 | `HKLM\SOFTWARE\UXTU Mini Session\Token` | [BootMarker](../src/Mini.App/Platform/BootMarker.cs) stores a GUID in a volatile, protected key. It identifies the kernel session across sign-outs and app restarts. |

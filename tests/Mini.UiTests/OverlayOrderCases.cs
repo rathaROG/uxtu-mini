@@ -42,6 +42,14 @@ internal static class OverlayOrderCases
         var hud = new OverlayHud();
         try
         {
+            // A client at (0, 0) maps successfully even when MapWindowPoints returns zero.
+            const int noZOrderOrActivation = 0x04 | 0x10 | 0x200;
+            Require(SetWindowPos(game.Handle, 0, 0, 0, 1920, 1080, noZOrderOrActivation) &&
+                OverlayHud.ForegroundClient(game.Handle) is { Left: 0, Top: 0, Right: 1920, Bottom: 1080 },
+                "A borderless client at the primary origin maps to its full screen rect");
+            Require(SetWindowPos(game.Handle, 0, -900, -20, 640, 480, noZOrderOrActivation) &&
+                OverlayHud.ForegroundClient(game.Handle) is { Left: -900, Top: -20, Right: -260, Bottom: 460 },
+                "Windowed client coordinates map to physical pixels including negative offsets");
             var handle = new WindowInteropHelper(hud).EnsureHandle();
             hud.Update(new OverlayOptions(), SensorData.Demo, null, null);
             hud.Place(game.Handle);

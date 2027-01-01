@@ -14,23 +14,22 @@ public partial class OverlayEditor : UserControl
     private readonly Dictionary<Metric, CheckBox> _fields = new();
     private Button? _recording;
     private Shortcut? _pendingConfirmation;
-    private bool _syncing = true, _previewing;
+    private bool _syncing = true;
     private OverlayOptions Current => _controller.Options;
 
     internal OverlayEditor(OverlayController controller)
     {
         _controller = controller;
         InitializeComponent();
-        foreach (var corner in new[] { Corner.TopLeft, Corner.TopCenter, Corner.TopRight, Corner.BottomLeft, Corner.BottomRight })
+        foreach (var (corner, label) in new[]
+        {
+            (Corner.TopLeft, "Top left"), (Corner.TopCenter, "Top center"), (Corner.TopRight, "Top right"),
+            (Corner.BottomLeft, "Bottom left"), (Corner.BottomCenter, "Bottom center"), (Corner.BottomRight, "Bottom right")
+        })
         {
             var button = new Button
             {
-                Content = corner switch
-                {
-                    Corner.TopLeft => "Top left", Corner.TopCenter => "Top center", Corner.TopRight => "Top right",
-                    Corner.BottomLeft => "Bottom left", _ => "Bottom right"
-                },
-                Tag = corner, Margin = new Thickness(0, 3, 7, 3), Padding = new Thickness(9, 6, 9, 6),
+                Content = label, Tag = corner, Margin = new Thickness(3), Padding = new Thickness(4, 6, 4, 6),
                 MinHeight = 40, FontSize = 13
             };
             button.Click += (_, _) => _controller.SetOptions(Current with { Position = corner });
@@ -50,7 +49,11 @@ public partial class OverlayEditor : UserControl
         _controller.Changed += Status;
         _controller.SettingsChanged += Sync;
         IsEnabledChanged += (_, _) => { if (!IsEnabled) EndRecording(); };
-        IsVisibleChanged += (_, _) => { if (!IsVisible) EndRecording(); };
+        IsVisibleChanged += (_, _) =>
+        {
+            if (!IsVisible) EndRecording();
+            _controller.SetEditorVisible(IsVisible);
+        };
         Sync();
     }
 
@@ -61,8 +64,9 @@ public partial class OverlayEditor : UserControl
             var field = new CheckBox { Content = label };
             string? detail = metric switch
             {
-                Metric.OnePercent or Metric.PointOnePercent => $"{label} over the last 5 seconds",
-                Metric.FrameGraph => "Frame time graph",
+                Metric.OnePercent => $"{label} over the last 5 seconds",
+                Metric.PointOnePercent => $"{label} over the last 30 seconds",
+                Metric.FrameGraph => "Frame graph showing the slowest frame each second in milliseconds",
                 Metric.BatteryTime => "Estimated battery time left",
                 _ => null
             };
@@ -84,14 +88,11 @@ public partial class OverlayEditor : UserControl
 
     private void Status()
     {
-        bool shown = _controller.IsVisible && !_controller.ContentsHidden;
-        int count = BitOperations.PopCount((uint)Current.Readings);
-        ReadingsSummary.Text = $"Readings  ·  {count}";
-        OverlaySwitch.IsChecked = shown;
-        if (!shown || Current.GlobalShortcuts) _previewing = false;
-        PreviewButton.Visibility = Current.Enabled && !Current.GlobalShortcuts && (!shown || _previewing)
-            ? Visibility.Visible : Visibility.Collapsed;
-        PreviewButton.Content = _previewing ? "End preview" : "Preview";
+        OverlaySwitch.IsChecked = _controller.IsVisible;
+        ViewHint.Text = !_controller.CanToggleView ? "Needs custom readings" :
+            !_controller.IsVisible ? "Show overlay to use" :
+            _controller.IsCompactView ? "Compact view active" : "";
+        ViewHint.Visibility = ViewHint.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         Feedback.Text = _controller.Error ?? "";
         Feedback.Visibility = _controller.Error == null ? Visibility.Collapsed : Visibility.Visible;
     }
@@ -102,6 +103,7 @@ public partial class OverlayEditor : UserControl
         Enable.IsChecked = Current.GlobalShortcuts;
         AtStartup.IsChecked = Current.ShowOnStartup;
         DedicatedGpu.IsChecked = Current.DedicatedGpuOnly;
+        ReadingsSummary.Text = $"Readings  ·  {BitOperations.PopCount((uint)Current.Readings)}";
         if (!Current.ShortcutsEnabled) EndRecording();
         WindowRow.Visibility = ContentsRow.Visibility = Current.GlobalShortcuts ? Visibility.Visible : Visibility.Collapsed;
         UpdateShortcut(WindowKey);
@@ -122,18 +124,7 @@ public partial class OverlayEditor : UserControl
         Status();
     }
 
-    private void Preview(object sender, RoutedEventArgs e)
-    {
-        _previewing = !_previewing;
-        _controller.Preview(_previewing);
-    }
-
-    private void ToggleOverlay(object sender, RoutedEventArgs e)
-    {
-        if (_controller.ContentsHidden) _controller.ToggleContents();
-        else _controller.Toggle();
-        Sync();
-    }
+    private void ToggleOverlay(object sender, RoutedEventArgs e) => _controller.Toggle();
 
     private void ChangeBehavior(object sender, RoutedEventArgs e) =>
         _controller.SetOptions(Current with { GlobalShortcuts = Enable.IsChecked == true, ShowOnStartup = AtStartup.IsChecked == true });
@@ -151,7 +142,7 @@ public partial class OverlayEditor : UserControl
         });
     }
 
-    private void Compact(object sender, RoutedEventArgs e) => _controller.SetOptions(Current with { Readings = Metric.Default });
+    private void ResetReadings(object sender, RoutedEventArgs e) => _controller.SetOptions(Current with { Readings = Metric.Default });
 
     private void ResetDisplay(object sender, RoutedEventArgs e)
     {

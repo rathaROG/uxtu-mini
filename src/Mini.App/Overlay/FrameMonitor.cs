@@ -69,10 +69,11 @@ internal sealed class FrameMonitor : IDisposable
         }
     }
 
-    public FrameSample? Snapshot(out string? api)
+    public FrameSample? Snapshot(out string? api, Metric readings = Metric.Frames)
     {
         lock (_sync)
         {
+            _history.Readings = readings;
             var result = _history.Snapshot(Stopwatch.GetTimestamp() * 1000d / Stopwatch.Frequency);
             api = result.HasValue ? _history.Api : null;
             return result;

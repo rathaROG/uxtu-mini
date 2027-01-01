@@ -24,17 +24,13 @@ internal sealed class OverlayHud : Window
     private string? _gpuId;
     private readonly Dictionary<Metric, Run> _values = new();
     private readonly Dictionary<Metric, Graph> _graphs = new();
-    private readonly Brush _text = SystemParameters.HighContrast ? SystemColors.WindowTextBrush : ColorBrush(243, 246, 250);
-    private readonly Brush _label = SystemParameters.HighContrast ? SystemColors.WindowTextBrush : ColorBrush(182, 198, 212);
+    private readonly SolidColorBrush _text = new(), _label = new(), _line = new(), _background = new();
     private const string AccentKey = "OverlayAccentBrush";
-    private readonly Brush _line = SystemParameters.HighContrast ? SystemColors.WindowTextBrush : ColorBrush(56, 68, 79);
     private OverlayOptions? _options;
+    private bool _sample;
     private IntPtr _handle;
     private readonly OverlayOrder _order = new();
     private long _nextGraph;
-
-    private static Brush ColorBrush(byte red, byte green, byte blue) =>
-        new SolidColorBrush(Color.FromRgb(red, green, blue));
 
     public OverlayHud(string? cpuName = null)
     {
@@ -59,7 +55,7 @@ internal sealed class OverlayHud : Window
         _strip = new ReadingStrip(_line);
         _border = new Border
         {
-            Background = SystemParameters.HighContrast ? SystemColors.WindowBrush : ColorBrush(10, 17, 25),
+            Background = _background,
             BorderBrush = _line, BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(10), Padding = new Thickness(6),
             Child = new StackPanel { Children = { _strip, _names } }
@@ -99,10 +95,22 @@ internal sealed class OverlayHud : Window
         return IntPtr.Zero;
     }
 
-    internal void Update(OverlayOptions options, SensorData sensors, FrameSample? frames, string? api)
+    // The HUD can outlive a Windows contrast theme change. Keep our brushes
+    // mutable and apply opacity only to the fill, never to the window.
+    internal void ApplyPalette(int opacityPercent, bool highContrast)
     {
-        if (_options?.Readings != options.Readings)
+        _background.Color = highContrast ? SystemColors.WindowColor : Color.FromRgb(10, 17, 25);
+        _background.Opacity = highContrast ? 1 : opacityPercent / 100d;
+        _text.Color = highContrast ? SystemColors.WindowTextColor : Color.FromRgb(243, 246, 250);
+        _label.Color = highContrast ? SystemColors.WindowTextColor : Color.FromRgb(224, 235, 245);
+        _line.Color = highContrast ? SystemColors.WindowTextColor : Color.FromRgb(88, 102, 117);
+    }
+
+    internal void Update(OverlayOptions options, SensorData sensors, FrameSample? frames, string? api, bool sample = false)
+    {
+        if (_options?.Readings != options.Readings || _sample != sample)
         {
+            _sample = sample;
             BuildStrip(options.Readings);
             _cpuName.Visibility = options.Readings.HasFlag(Metric.CpuName) ? Visibility.Visible : Visibility.Collapsed;
             _gpuName.Visibility = options.Readings.HasFlag(Metric.GpuName) ? Visibility.Visible : Visibility.Collapsed;
@@ -110,12 +118,12 @@ internal sealed class OverlayHud : Window
         if (_gpuId != sensors.GpuId || _options?.DedicatedGpuOnly != options.DedicatedGpuOnly)
         {
             _gpuId = sensors.GpuId;
-            if (_graphs.TryGetValue(Metric.GpuGraph, out var graph)) graph.Add(null);
+            if (!sample && _graphs.TryGetValue(Metric.GpuGraph, out var graph)) graph.Add(null);
         }
         if (_options?.ScalePercent != options.ScalePercent)
             _border.LayoutTransform = new ScaleTransform(options.ScalePercent / 100d, options.ScalePercent / 100d);
         _options = options;
-        Opacity = SystemParameters.HighContrast ? 1 : options.OpacityPercent / 100d;
+        ApplyPalette(options.OpacityPercent, SystemParameters.HighContrast);
         foreach (var (metric, run) in _values)
         {
             string value = metric switch
@@ -138,15 +146,15 @@ internal sealed class OverlayHud : Window
         var model = string.IsNullOrWhiteSpace(sensors.GpuName) ? "—" : sensors.GpuName;
         if (_gpuModel.Text != model) _gpuModel.Text = model;
 
+        // Frame peaks follow the capture clock. Even a five-second redraw must
+        // show every intervening second rather than one point per redraw.
+        if (_graphs.TryGetValue(Metric.FrameGraph, out var frameGraph))
+            frameGraph.Plot(frames?.PeakFrameTimesMs, sample);
+        if (sample) return;
         if (Environment.TickCount64 < _nextGraph) return;
         _nextGraph = Environment.TickCount64 + 1000;
-        foreach (var (metric, graph) in _graphs)
-            graph.Add(metric switch
-            {
-                Metric.FrameGraph => frames?.FrameTimeMs,
-                Metric.CpuGraph => sensors[Metric.CpuPower],
-                _ => sensors[Metric.GpuPower]
-            });
+        if (_graphs.TryGetValue(Metric.CpuGraph, out var cpu)) cpu.Add(sensors[Metric.CpuPower]);
+        if (_graphs.TryGetValue(Metric.GpuGraph, out var gpu)) gpu.Add(sensors[Metric.GpuPower]);
     }
 
     private static string? Memory(double? used, double? total) => used == null ? null :
@@ -154,7 +162,7 @@ internal sealed class OverlayHud : Window
 
     internal void ResetFrames()
     {
-        if (_graphs.TryGetValue(Metric.FrameGraph, out var graph)) graph.Add(null);
+        if (_graphs.TryGetValue(Metric.FrameGraph, out var graph)) graph.Plot(null);
     }
 
     private void BuildStrip(Metric selected)
@@ -163,6 +171,12 @@ internal sealed class OverlayHud : Window
         _values.Clear();
         _graphs.Clear();
         _nextGraph = 0;
+        if (_sample)
+        {
+            var sample = Label("SAMPLE");
+            sample.SetResourceReference(TextBlock.ForegroundProperty, AccentKey);
+            _strip.Children.Add(new Border { Child = sample, Padding = new Thickness(12, 5, 12, 5) });
+        }
         Add(Metric.Fps, "", "FPS");
         Add(Metric.FrameTime, "", "ms");
         Add(Metric.OnePercent, "1% low", "FPS");
@@ -182,7 +196,7 @@ internal sealed class OverlayHud : Window
         Add(Metric.Vram, "VRAM", "GB");
         Add(Metric.Memory, "RAM", "GB");
         Add(Metric.Charge, "Battery", "%");
-        Add(Metric.BatteryTime, "Left");
+        Add(Metric.BatteryTime, "Battery");
         Add(Metric.BatteryPower, "Battery", "W");
 
         void Add(Metric metric, string label, string unit = "")
@@ -194,6 +208,10 @@ internal sealed class OverlayHud : Window
             {
                 var graph = _graphs[metric] = new Graph(_label);
                 panel.Children.Add(graph.View);
+                if (_sample && metric == Metric.CpuGraph)
+                    graph.Plot([21, 28, 27, 35, 29, 32, 24, 35, 41, 28, 34, 36], sample: true);
+                if (_sample && metric == Metric.GpuGraph)
+                    graph.Plot([80, 84, 100, 95, 116, 102, 104, 98, 102, 108, 95, 104], sample: true);
             }
             else
             {
@@ -208,7 +226,7 @@ internal sealed class OverlayHud : Window
                 if (unit.Length > 0) panel.Children.Add(Label("  " + unit));
             }
 
-            _strip.Children.Add(new Border
+            _strip.Children.Add(new ReadingCell(label)
             {
                 BorderThickness = new Thickness(1, 0, 0, 0),
                 MinWidth = metric is Metric.Fps or Metric.FrameTime ? 106 : 125,
@@ -224,8 +242,24 @@ internal sealed class OverlayHud : Window
         };
     }
 
-    // Measure each value at its natural width. Wrap whole readings, center
-    // short rows and draw a divider only between neighbours in the same row.
+    // Consecutive readings with the same device share a label and divider.
+    // Keep individual values intact when even the device is wider than a row.
+    private sealed class ReadingCell(string label) : Border
+    {
+        internal string? Device { get; } = label is "CPU" or "GPU" or "Battery" ? label : null;
+        internal bool Joined { get; private set; }
+
+        internal void Join(bool joined)
+        {
+            if (Joined == joined) return;
+            Joined = joined;
+            ((StackPanel)Child).Children[0].Visibility = joined ? Visibility.Collapsed : Visibility.Visible;
+            MinWidth = joined ? 0 : 125;
+            Padding = new Thickness(joined ? 3 : 14, 0, 14, 0);
+        }
+    }
+
+    // Wrap whole groups, center short rows and draw dividers only between groups.
     private sealed class ReadingStrip(Brush divider) : Panel
     {
         private double _limit = double.PositiveInfinity;
@@ -242,8 +276,23 @@ internal sealed class OverlayHud : Window
         protected override Size MeasureOverride(Size available)
         {
             var unbounded = new Size(double.PositiveInfinity, double.PositiveInfinity);
-            foreach (UIElement item in Children) item.Measure(unbounded);
-            return Rows(Math.Min(_limit, available.Width), arrange: false);
+            double limit = Math.Min(_limit, available.Width);
+            double groupWidth = 0;
+            string? device = null;
+            foreach (UIElement item in Children)
+            {
+                var cell = item as ReadingCell;
+                cell?.Join(device != null && device == cell.Device);
+                item.Measure(unbounded);
+                if (cell is { Joined: true } && groupWidth + item.DesiredSize.Width > limit + 0.001)
+                {
+                    cell.Join(false);
+                    cell.Measure(unbounded);
+                }
+                device = cell?.Device;
+                groupWidth = (cell is { Joined: true } ? groupWidth : 0) + item.DesiredSize.Width;
+            }
+            return Rows(limit, arrange: false);
         }
 
         protected override Size ArrangeOverride(Size size)
@@ -261,11 +310,18 @@ internal sealed class OverlayHud : Window
                 int end = first;
                 while (end < Children.Count)
                 {
-                    var item = Children[end].DesiredSize;
-                    if (end > first && width + item.Width > limit + 0.001) break;
-                    width += item.Width;
-                    height = Math.Max(height, item.Height);
-                    end++;
+                    int next = end;
+                    double groupWidth = 0, groupHeight = 0;
+                    do
+                    {
+                        var item = Children[next++].DesiredSize;
+                        groupWidth += item.Width;
+                        groupHeight = Math.Max(groupHeight, item.Height);
+                    } while (next < Children.Count && Children[next] is ReadingCell { Joined: true });
+                    if (end > first && width + groupWidth > limit + 0.001) break;
+                    width += groupWidth;
+                    height = Math.Max(height, groupHeight);
+                    end = next;
                 }
                 if (arrange)
                 {
@@ -273,7 +329,7 @@ internal sealed class OverlayHud : Window
                     for (int index = first; index < end; index++)
                     {
                         var cell = (Border)Children[index];
-                        cell.BorderBrush = index == first ? null : divider;
+                        cell.BorderBrush = index == first || cell is ReadingCell { Joined: true } ? null : divider;
                         cell.Arrange(new Rect(x, y, cell.DesiredSize.Width, height));
                         x += cell.DesiredSize.Width;
                     }
@@ -311,7 +367,7 @@ internal sealed class OverlayHud : Window
         if (_handle == IntPtr.Zero || _options == null) return;
         var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
         if (!GetMonitorInfo(MonitorFromWindow(foreground, 1), ref info)) return;
-        var area = info.Work;
+        var area = PlacementArea(info.Monitor, info.Work, ForegroundClient(foreground));
         FitToDisplay(info.Monitor.Right - info.Monitor.Left, area.Right - area.Left, area.Bottom - area.Top,
             VisualTreeHelper.GetDpi(this));
 
@@ -327,6 +383,21 @@ internal sealed class OverlayHud : Window
         int flags = noSize | noActivate | noOwnerOrder | (move ? 0 : noMove);
         if (!SetWindowPos(_handle, new IntPtr(-1), x, y, 0, 0, flags)) _order.Invalidate();
     }
+
+    internal static RectPx ForegroundClient(IntPtr foreground)
+    {
+        // A maximized window's resize border can extend past the taskbar.
+        // Test the actual client area in monitor coordinates instead.
+        if (foreground == IntPtr.Zero || foreground == GetShellWindow() || foreground == GetDesktopWindow() ||
+            !GetClientRect(foreground, out var client)) return default;
+        if (MapWindowPoints(foreground, IntPtr.Zero, ref client, 2) == 0 && Marshal.GetLastPInvokeError() != 0)
+            return default;
+        return client;
+    }
+
+    internal static RectPx PlacementArea(RectPx monitor, RectPx work, RectPx client) =>
+        client.Left <= monitor.Left && client.Top <= monitor.Top &&
+        client.Right >= monitor.Right && client.Bottom >= monitor.Bottom ? monitor : work;
 
     private bool IsObscured(IntPtr game)
     {
@@ -347,11 +418,11 @@ internal sealed class OverlayHud : Window
         int edge = Math.Clamp(edgeMarginPx, 0, spareY);
         int x = position switch
         {
-            Corner.TopCenter => spareX / 2,
+            Corner.TopCenter or Corner.BottomCenter => spareX / 2,
             Corner.TopRight or Corner.BottomRight => spareX - side,
             _ => side
         };
-        int y = position is Corner.BottomLeft or Corner.BottomRight ? spareY - edge : edge;
+        int y = position is Corner.BottomLeft or Corner.BottomCenter or Corner.BottomRight ? spareY - edge : edge;
         return (left + x, top + y);
     }
 
@@ -375,34 +446,43 @@ internal sealed class OverlayHud : Window
 
         public void Add(double? sample)
         {
-            if (!sample.HasValue)
+            if (sample.HasValue) _history.Enqueue(sample.Value);
+            else _history.Clear();
+            if (_history.Count > 60) _history.Dequeue();
+            Plot(_history);
+        }
+
+        public void Plot(IReadOnlyCollection<double>? history, bool sample = false)
+        {
+            if (history is not { Count: >= 2 })
             {
-                _history.Clear();
                 _line.Points = null;
                 _missing.Visibility = Visibility.Visible;
                 return;
             }
-            _history.Enqueue(sample.Value);
-            if (_history.Count == 1) return;
             _missing.Visibility = Visibility.Collapsed;
-            if (_history.Count > 60) _history.Dequeue();
-            double high = Math.Max(1, _history.Max());
-            int x = 60 - _history.Count;
+            double high = Math.Max(1, history.Max());
+            int slots = sample ? history.Count : 60;
+            int x = slots - history.Count;
             var points = new PointCollection();
-            foreach (var value in _history)
-                points.Add(new Point(x++ * 95d / 59, 23 - Math.Clamp(value / high, 0, 1) * 22));
+            foreach (var value in history)
+                points.Add(new Point(x++ * 95d / (slots - 1), 23 - Math.Clamp(value / high, 0, 1) * 22));
             points.Freeze();
             _line.Points = points;
         }
     }
 
-    [StructLayout(LayoutKind.Sequential)] private struct RectPx { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential)] internal struct RectPx { public int Left, Top, Right, Bottom; }
     [StructLayout(LayoutKind.Sequential)] private struct MonitorInfo { public int Size; public RectPx Monitor, Work; public uint Flags; }
     [DllImport("user32.dll")] private static extern int GetWindowLong(IntPtr hwnd, int index);
     [DllImport("user32.dll")] private static extern int SetWindowLong(IntPtr hwnd, int index, int value);
     [DllImport("user32.dll")] private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint flags);
     [DllImport("user32.dll")] private static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
     [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hwnd, out RectPx rect);
+    [DllImport("user32.dll")] private static extern IntPtr GetShellWindow();
+    [DllImport("user32.dll")] private static extern IntPtr GetDesktopWindow();
+    [DllImport("user32.dll")] private static extern bool GetClientRect(IntPtr hwnd, out RectPx rect);
+    [DllImport("user32.dll", SetLastError = true)] private static extern int MapWindowPoints(IntPtr from, IntPtr to, ref RectPx rect, uint count);
     [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr hwnd, uint command);
     [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int width, int height, int flags);
 }

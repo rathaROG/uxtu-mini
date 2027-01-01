@@ -3,14 +3,28 @@ using System.Collections.Generic;
 
 namespace UxtuMini.Overlay;
 
-public readonly record struct FrameSample(double Fps, double FrameTimeMs, double OnePercentLow, double PointOnePercentLow);
+public readonly record struct FrameSample(double Fps, double FrameTimeMs, double OnePercentLow, double PointOnePercentLow)
+{
+    // One point per second, oldest first. The last second can still be in progress.
+    public double[] PeakFrameTimesMs { get; init; } = [];
+}
 
 // The caller owns synchronization. Both the ETW timestamps and "now" use QPC milliseconds.
 public sealed class FrameHistory
 {
-    private const int Capacity = 8192;
+    private const int Capacity = 65536; // Bound all swap chains together, even during uncapped menus.
     private const int StaleMs = 1500;
+    private const int RecentMs = 500;
+    private const int ShortLowMs = 5000;
+    private const int LongLowMs = 30000;
+    private const int GraphSeconds = 60;
     internal string? Api { get; private set; }
+    internal Metric Readings { get; set; } = Metric.Frames;
+
+    // The graph and mean also need the present just before their first interval.
+    private int HistoryMs => (Readings & Metric.FrameGraph) != 0 ? GraphSeconds * 1000 + StaleMs :
+        (Readings & Metric.PointOnePercent) != 0 ? LongLowMs :
+        (Readings & Metric.OnePercent) != 0 ? ShortLowMs : RecentMs + StaleMs;
 
     internal void Present(double timestampMs, ulong chain, string? api)
     {
@@ -27,7 +41,8 @@ public sealed class FrameHistory
     }
     private readonly Queue<(double Time, ulong Chain)> _frames = new();
     private readonly Dictionary<ulong, int> _counts = new();
-    private readonly double[] _intervals = new double[Capacity];
+    private readonly List<double> _intervals = new();
+    private readonly PriorityQueue<double, double> _slowest = new();
     private double _last = double.NegativeInfinity;
 
     public void Add(double timestampMs, ulong swapChain = 0)
@@ -35,9 +50,10 @@ public sealed class FrameHistory
         if (!double.IsFinite(timestampMs) || timestampMs <= _last) return;
         if (timestampMs - _last > StaleMs) _frames.Clear();
         _last = timestampMs;
+        if (_frames.Count == Capacity) _frames.Dequeue();
         _frames.Enqueue((timestampMs, swapChain));
-        while (_frames.Count > Capacity || _frames.Peek().Time < timestampMs - 5000)
-            _frames.Dequeue();
+        double cutoff = timestampMs - HistoryMs;
+        while (_frames.Peek().Time < cutoff) _frames.Dequeue();
     }
 
     public void Clear()
@@ -57,7 +73,7 @@ public sealed class FrameHistory
         ulong primary = 0;
         foreach (var frame in _frames)
         {
-            if (frame.Time < _last - 500) continue;
+            if (frame.Time < _last - RecentMs) continue;
             int count = _counts[frame.Chain] = _counts.GetValueOrDefault(frame.Chain) + 1;
             if (count > highest)
             {
@@ -66,16 +82,53 @@ public sealed class FrameHistory
             }
         }
 
-        int samples = 0, recent = 0;
+        bool graph = (Readings & Metric.FrameGraph) != 0;
+        bool shortLow = (Readings & Metric.OnePercent) != 0;
+        bool longLow = (Readings & Metric.PointOnePercent) != 0;
+        double lowStart = nowMs - (longLow ? LongLowMs : ShortLowMs);
+        double firstSecond = Math.Floor(_last / 1000) - GraphSeconds + 1;
+        double previousSecond = double.NaN;
+        Span<double> peaks = stackalloc double[GraphSeconds];
+        int peakCount = 0, shortCount = 0, recent = 0;
         double recentMs = 0, previous = double.NaN;
+        _intervals.Clear();
         foreach (var frame in _frames)
         {
-            if (frame.Chain != primary || frame.Time < nowMs - 5000) continue;
-            double elapsed = frame.Time - previous;
+            if (frame.Chain != primary) continue;
+            double start = previous;
             previous = frame.Time;
-            if (elapsed is not (> 0 and < 1000)) continue;
-            _intervals[samples++] = elapsed;
-            if (frame.Time >= _last - 500)
+            double elapsed = frame.Time - start;
+            if (double.IsNaN(start)) continue;
+            if (elapsed > StaleMs)
+            {
+                // A different swap chain may have kept the process active in the gap.
+                peakCount = shortCount = 0;
+                previousSecond = double.NaN;
+                _intervals.Clear();
+                continue;
+            }
+
+            if (graph)
+            {
+                // Bucket the actual present timestamps, independent of how often the HUD renders.
+                double second = Math.Floor(frame.Time / 1000);
+                if (second >= firstSecond && second != previousSecond)
+                {
+                    // A long frame can occupy an entire intervening second.
+                    if (second > firstSecond && start < (second - 1) * 1000)
+                        peaks[peakCount++] = elapsed;
+                    peaks[peakCount++] = elapsed;
+                    previousSecond = second;
+                }
+                else if (second == previousSecond)
+                    peaks[peakCount - 1] = Math.Max(peaks[peakCount - 1], elapsed);
+            }
+            if ((shortLow || longLow) && start >= lowStart)
+            {
+                _intervals.Add(elapsed);
+                if (start >= nowMs - ShortLowMs) shortCount++;
+            }
+            if (frame.Time >= _last - RecentMs)
             {
                 recentMs += elapsed;
                 recent++;
@@ -83,16 +136,28 @@ public sealed class FrameHistory
         }
 
         if (recent == 0) return null;
-        Array.Sort(_intervals, 0, samples);
         double mean = recentMs / recent;
-        return new FrameSample(1000 / mean, mean, Low(0.01), Low(0.001));
-
-        double Low(double fraction)
+        return new FrameSample(1000 / mean, mean, shortLow ? Low(shortCount, 100) : double.NaN,
+            longLow ? Low(_intervals.Count, 1000) : double.NaN)
         {
-            int tail = (int)Math.Ceiling(samples * fraction);
-            double sum = 0;
-            for (int i = samples - tail; i < samples; i++) sum += _intervals[i];
-            return 1000 * tail / sum;
+            PeakFrameTimesMs = peaks[..peakCount].ToArray()
+        };
+    }
+
+    private double Low(int samples, int divisor)
+    {
+        // Keep only the slowest fraction in a reusable min-heap. Avoid sorting 30 seconds
+        // of intervals on the UI thread while the trace worker waits to submit presents.
+        int tail = (samples + divisor - 1) / divisor;
+        _slowest.Clear();
+        for (int i = _intervals.Count - samples; i < _intervals.Count; i++)
+        {
+            double ms = _intervals[i];
+            if (_slowest.Count < tail) _slowest.Enqueue(ms, ms);
+            else _slowest.EnqueueDequeue(ms, ms);
         }
+        double sum = 0;
+        foreach (var item in _slowest.UnorderedItems) sum += item.Element;
+        return 1000 * tail / sum;
     }
 }

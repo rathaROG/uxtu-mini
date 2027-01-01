@@ -57,9 +57,13 @@
                 <DockPanel x:Name="ContentsRow" Margin="16,4,2,4">
                     <Button DockPanel.Dock="Right" x:Name="ContentsKey" MinWidth="166" MinHeight="40"
                             Click="Record" PreviewKeyDown="KeyPressed" LostKeyboardFocus="CancelRecording"
-                            ToolTip="Change content shortcut" AutomationProperties.Name="Change content shortcut"/>
-                    <TextBlock Text="Toggle contents" Style="{StaticResource OverlayValue}" VerticalAlignment="Center"
-                               Margin="0,0,8,0" TextWrapping="Wrap"/>
+                            ToolTip="Change the shortcut for switching between compact and custom readings."
+                            AutomationProperties.Name="Change compact view shortcut"
+                            AutomationProperties.HelpText="{Binding Text, ElementName=ViewHint}"/>
+                    <StackPanel VerticalAlignment="Center" Margin="0,0,8,0" Style="{StaticResource OverlayValue}">
+                        <TextBlock Text="Toggle compact view" TextWrapping="Wrap"/>
+                        <TextBlock x:Name="ViewHint" Style="{DynamicResource Soft}" AutomationProperties.LiveSetting="Polite"/>
+                    </StackPanel>
                 </DockPanel>
                 <TextBlock x:Name="ShortcutError" Style="{DynamicResource Soft}" Foreground="{DynamicResource WarningBrush}"
                            AutomationProperties.LiveSetting="Polite" Visibility="Collapsed"/>
@@ -68,64 +72,9 @@
         </Border>
         <Border Style="{DynamicResource Panel}" Padding="16,14" Margin="0,12,0,0">
             <StackPanel>
-                <DockPanel MinHeight="30">
-                    <Button DockPanel.Dock="Right" x:Name="PreviewButton" Content="Preview" Click="Preview"
-                            Style="{DynamicResource Link}" ToolTip="Preview without enabling shortcuts"/>
-                    <TextBlock Text="Display" Style="{StaticResource Heading}"/>
-                </DockPanel>
-                <WrapPanel x:Name="Corners" Margin="0,7,0,0"/>
-                <Grid Margin="0,10,0,0" Style="{StaticResource OverlayValue}">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="96"/>
-                        <ColumnDefinition/>
-                        <ColumnDefinition Width="68"/>
-                    </Grid.ColumnDefinitions>
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="42"/>
-                        <RowDefinition Height="42"/>
-                        <RowDefinition Height="42"/>
-                        <RowDefinition Height="42"/>
-                        <RowDefinition Height="42"/>
-                    </Grid.RowDefinitions>
-                    <TextBlock Text="Max width" VerticalAlignment="Center"/>
-                    <TextBlock Text="Edge margin" Grid.Row="1" VerticalAlignment="Center"/>
-                    <TextBlock Text="Scale" Grid.Row="2" VerticalAlignment="Center"/>
-                    <TextBlock Text="Opacity" Grid.Row="3" VerticalAlignment="Center"/>
-                    <TextBlock Text="Refresh" Grid.Row="4" VerticalAlignment="Center"/>
-                    <Slider x:Name="WidthLimit" Grid.Column="1" Style="{DynamicResource TuningSlider}"
-                        Minimum="10" Maximum="100" SmallChange="1" LargeChange="10"
-                        ToolTip="Readings wrap at this percentage of the display width."
-                        AutomationProperties.Name="Maximum overlay width in percent of the display" ValueChanged="Adjust"/>
-                    <Slider x:Name="EdgeMargin" Grid.Column="1" Grid.Row="1" Style="{DynamicResource TuningSlider}"
-                        Minimum="5" Maximum="500" SmallChange="1" LargeChange="10"
-                        ToolTip="Distance from the top or bottom edge, based on the selected position."
-                        AutomationProperties.Name="Vertical edge margin in pixels" ValueChanged="Adjust"/>
-                    <Slider x:Name="Scale" Grid.Column="1" Grid.Row="2" Style="{DynamicResource TuningSlider}" Minimum="50" Maximum="200"
-                        AutomationProperties.Name="Scale in percent" ValueChanged="Adjust"/>
-                    <Slider x:Name="Alpha" Grid.Column="1" Grid.Row="3" Style="{DynamicResource TuningSlider}" Minimum="25" Maximum="100"
-                        AutomationProperties.Name="Opacity in percent" ValueChanged="Adjust"/>
-                    <Slider x:Name="Refresh" Grid.Column="1" Grid.Row="4" Style="{DynamicResource TuningSlider}"
-                        Minimum="100" Maximum="5000" SmallChange="100" LargeChange="500" TickFrequency="100"
-                        AutomationProperties.Name="Refresh interval in milliseconds" ValueChanged="Adjust"/>
-                    <TextBlock Grid.Column="2" Text="{Binding Value, ElementName=WidthLimit, StringFormat={}{0:0}%}"
-                               HorizontalAlignment="Right" VerticalAlignment="Center"/>
-                    <TextBlock Grid.Column="2" Grid.Row="1" Text="{Binding Value, ElementName=EdgeMargin, StringFormat={}{0:0} px}"
-                               HorizontalAlignment="Right" VerticalAlignment="Center"/>
-                    <TextBlock Grid.Column="2" Grid.Row="2" Text="{Binding Value, ElementName=Scale, StringFormat={}{0:0}%}"
-                               HorizontalAlignment="Right" VerticalAlignment="Center"/>
-                    <TextBlock Grid.Column="2" Grid.Row="3" Text="{Binding Value, ElementName=Alpha, StringFormat={}{0:0}%}"
-                               HorizontalAlignment="Right" VerticalAlignment="Center"/>
-                    <TextBlock Grid.Column="2" Grid.Row="4" Text="{Binding Value, ElementName=Refresh, StringFormat={}{0:0} ms}"
-                               HorizontalAlignment="Right" VerticalAlignment="Center"/>
-                </Grid>
-                <Button x:Name="ResetDisplayButton" Style="{DynamicResource Link}" HorizontalAlignment="Left" Click="ResetDisplay"
-                    Content="Reset display and position" MinHeight="38" Padding="0,4"/>
-            </StackPanel>
-        </Border>
-        <Border Style="{DynamicResource Panel}" Padding="16,14" Margin="0,12,0,12">
-            <StackPanel>
                 <DockPanel>
-                    <Button x:Name="CompactButton" DockPanel.Dock="Right" Style="{DynamicResource Link}" Content="Use compact set" Click="Compact"/>
+                    <Button x:Name="ResetReadingsButton" DockPanel.Dock="Right" Style="{DynamicResource Link}"
+                            Content="Reset readings" Click="ResetReadings" ToolTip="Restore the four compact readings."/>
                     <TextBlock Style="{StaticResource Heading}" x:Name="ReadingsSummary"/>
                 </DockPanel>
                 <StackPanel x:Name="Groups">
@@ -173,6 +122,60 @@
                         <TextBlock Text="System" Style="{StaticResource ReadingGroup}"/>
                     </Grid>
                 </StackPanel>
+            </StackPanel>
+        </Border>
+        <Border Style="{DynamicResource Panel}" Padding="16,14" Margin="0,12,0,12">
+            <StackPanel>
+                <TextBlock Text="Display" Style="{StaticResource Heading}"/>
+                <UniformGrid x:Name="Corners" Rows="2" Columns="3" Margin="-3,7,-3,0"
+                             AutomationProperties.Name="Overlay position"/>
+                <Grid Margin="0,10,0,0" Style="{StaticResource OverlayValue}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="96"/>
+                        <ColumnDefinition/>
+                        <ColumnDefinition Width="68"/>
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="42"/>
+                        <RowDefinition Height="42"/>
+                        <RowDefinition Height="42"/>
+                        <RowDefinition Height="42"/>
+                        <RowDefinition Height="42"/>
+                    </Grid.RowDefinitions>
+                    <TextBlock Text="Max width" VerticalAlignment="Center"/>
+                    <TextBlock Text="Edge margin" Grid.Row="1" VerticalAlignment="Center"/>
+                    <TextBlock Text="Scale" Grid.Row="2" VerticalAlignment="Center"/>
+                    <TextBlock Text="Background" Grid.Row="3" VerticalAlignment="Center"/>
+                    <TextBlock Text="Refresh" Grid.Row="4" VerticalAlignment="Center"/>
+                    <Slider x:Name="WidthLimit" Grid.Column="1" Style="{DynamicResource TuningSlider}"
+                        Minimum="10" Maximum="100" SmallChange="1" LargeChange="10"
+                        ToolTip="Readings wrap at this percentage of the display width."
+                        AutomationProperties.Name="Maximum overlay width in percent of the display" ValueChanged="Adjust"/>
+                    <Slider x:Name="EdgeMargin" Grid.Column="1" Grid.Row="1" Style="{DynamicResource TuningSlider}"
+                        Minimum="5" Maximum="500" SmallChange="1" LargeChange="10"
+                        ToolTip="Distance from the top or bottom edge, based on the selected position."
+                        AutomationProperties.Name="Vertical edge margin in pixels" ValueChanged="Adjust"/>
+                    <Slider x:Name="Scale" Grid.Column="1" Grid.Row="2" Style="{DynamicResource TuningSlider}" Minimum="50" Maximum="200"
+                        AutomationProperties.Name="Scale in percent" ValueChanged="Adjust"/>
+                    <Slider x:Name="Alpha" Grid.Column="1" Grid.Row="3" Style="{DynamicResource TuningSlider}" Minimum="25" Maximum="100"
+                        ToolTip="Background opacity. Text and graphs stay fully opaque."
+                        AutomationProperties.Name="Background opacity in percent" ValueChanged="Adjust"/>
+                    <Slider x:Name="Refresh" Grid.Column="1" Grid.Row="4" Style="{DynamicResource TuningSlider}"
+                        Minimum="100" Maximum="5000" SmallChange="100" LargeChange="500" TickFrequency="100"
+                        AutomationProperties.Name="Refresh interval in milliseconds" ValueChanged="Adjust"/>
+                    <TextBlock Grid.Column="2" Text="{Binding Value, ElementName=WidthLimit, StringFormat={}{0:0}%}"
+                               HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                    <TextBlock Grid.Column="2" Grid.Row="1" Text="{Binding Value, ElementName=EdgeMargin, StringFormat={}{0:0} px}"
+                               HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                    <TextBlock Grid.Column="2" Grid.Row="2" Text="{Binding Value, ElementName=Scale, StringFormat={}{0:0}%}"
+                               HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                    <TextBlock Grid.Column="2" Grid.Row="3" Text="{Binding Value, ElementName=Alpha, StringFormat={}{0:0}%}"
+                               HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                    <TextBlock Grid.Column="2" Grid.Row="4" Text="{Binding Value, ElementName=Refresh, StringFormat={}{0:0} ms}"
+                               HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                </Grid>
+                <Button x:Name="ResetDisplayButton" Style="{DynamicResource Link}" HorizontalAlignment="Left" Click="ResetDisplay"
+                    Content="Reset display and position" MinHeight="38" Padding="0,4"/>
             </StackPanel>
         </Border>
     </StackPanel>
