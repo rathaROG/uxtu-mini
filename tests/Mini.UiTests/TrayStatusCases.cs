@@ -48,8 +48,8 @@ internal static class TrayStatusCases
         Check(feedback.Warning(true) == null && feedback.Tip == tip &&
             !feedback.Update(TrayReapplyStatus.Skipped, "Countdown cancelled.", true),
             "Explorer restart or duplicate result retains only the tip");
-        feedback.Update(TrayReapplyStatus.Disabled, "Protection changed.", true);
-        Check(feedback.Warning(true) == null && feedback.Tip != tip, "at most one warning while continuously hidden");
+        feedback.Update(TrayReapplyStatus.Check, "Protection changed.", true);
+        Check(feedback.Warning(true) == null && feedback.Tip != tip, "at most one ordinary warning while continuously hidden");
         feedback.Opened();
         Check(feedback.Warning(true) == null, "opening and hiding does not replay a past warning");
         feedback.Update(TrayReapplyStatus.Check, "Check temperature after sleep.", true);
@@ -71,6 +71,52 @@ internal static class TrayStatusCases
         Check(pending.Warning(true) == new string('x', 253) + "…", "no split UTF-16 surrogate pair");
         pending.Update(TrayReapplyStatus.Enabled, null, true);
         Check(pending.Warning(true) == null, "fresh approval supersedes an unsent warning");
+
+        foreach (var (status, reason) in new[]
+        {
+            (TrayReapplyStatus.Failed, "Firmware rejected the request."),
+            (TrayReapplyStatus.Disabled, "The BIOS changed."),
+            (TrayReapplyStatus.RepeatStopped, SignInPlan.DisabledMessage + " Firmware rejected the request."),
+            (TrayReapplyStatus.RepeatStopped, "Periodic reapply stopped. Restart Windows before another change."),
+            (TrayReapplyStatus.Skipped, "Previous write status unknown. Restart Windows before another change.")
+        })
+        {
+            var alerts = new TrayFeedback();
+            alerts.Update(TrayReapplyStatus.RepeatStopped, "Driver unavailable.", hidden: true, notify: false);
+            Check(alerts.Warning(true) == null, "a normal popup suppresses the balloon");
+            alerts.Update(TrayReapplyStatus.Check, "Check after sleep.", hidden: true);
+            alerts.Published(alerts.Generation);
+            alerts.Update(status, reason, hidden: true, notify: false);
+            Check(alerts.Warning(true) == reason && alerts.Warning(true) == reason,
+                $"a hidden urgent {status} survives an earlier warning, popup and shell retry");
+            alerts.Published(alerts.Generation);
+            alerts.Update(status, reason, hidden: true);
+            Check(alerts.Warning(true) == null, $"no duplicate urgent balloon for {status}");
+            alerts.Update(TrayReapplyStatus.Check, "Less urgent.", hidden: true);
+            Check(alerts.Warning(true) == null, "a published urgent warning also suppresses lesser warnings");
+            alerts.Opened();
+            alerts.Update(status, reason, hidden: false);
+            Check(alerts.Warning(true) == null, "visible failures never produce a delayed balloon");
+            alerts.Update(status, reason, hidden: true);
+            Check(alerts.Warning(true) == reason, "opening the window resets urgent suppression");
+        }
+
+        var race = new TrayFeedback();
+        race.Update(TrayReapplyStatus.Skipped, "Conflict.", hidden: true);
+        int earlier = race.Generation;
+        race.Update(TrayReapplyStatus.RepeatStopped, SignInPlan.DisabledMessage, hidden: true, notify: false);
+        string title = race.Tip;
+        race.Published(earlier);
+        race.Update(TrayReapplyStatus.Check, "Check after sleep.", hidden: true);
+        Check(race.Tip == title && race.Warning(true) == SignInPlan.DisabledMessage,
+            "a late shell reply and routine warning cannot replace a queued urgent failure");
+        race.Opened();
+        Check(race.Warning(true) == null, "opening Mini cancels even a queued urgent balloon");
+        foreach (var status in new[] { TrayReapplyStatus.UserSkipped, TrayReapplyStatus.RepeatWaiting, TrayReapplyStatus.Applied })
+        {
+            race.Update(status, "Restart Windows.", hidden: true);
+            Check(race.Warning(true) == null, $"urgency cannot turn {status} into a warning");
+        }
 
         var layout = typeof(Tray).GetNestedType("NotifyIconData", BindingFlags.NonPublic)!;
         Check(Marshal.SizeOf(layout) == 976 && Marshal.OffsetOf(layout, "Info") == 304 &&

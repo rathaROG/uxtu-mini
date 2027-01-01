@@ -27,6 +27,7 @@ internal static class SessionCases
         checks = 0;
         NormalLifecycle();
         BeforeDispatch();
+        TransientBusy();
         foreach (int abortAt in new[] { 1, 2 })
         {
             using var rig = new Fixture();
@@ -126,6 +127,33 @@ internal static class SessionCases
             !rig.Events.Contains("begin"), "monitoring only cannot write");
     }
 
+    private static void TransientBusy()
+    {
+        using var rig = new Fixture { Fault = "busy" };
+        var session = rig.Session();
+        var results = session.Execute(Request);
+        Check(results.Single() is { Status: Outcome.NotSent, Detail: "PCI access busy. No command sent." }
+            && TuningSession.IsTransientBusy(results) && rig.Events.SequenceEqual(["guard", "conflict", "probe"]),
+            "probe contention defers before journal or adapter call");
+        var busy = results.Single();
+        Check(!TuningSession.IsTransientBusy([busy with { TransientBusy = false }]) &&
+            !TuningSession.IsTransientBusy([new("CPU", Outcome.Failed, "Firmware busy.")]),
+            "text alone never authorizes another interval");
+        Check(!TuningSession.IsTransientBusy([]) && !TuningSession.IsTransientBusy([busy, busy]) &&
+            !TuningSession.IsTransientBusy([busy with { Status = Outcome.Unknown }]) &&
+            !TuningSession.IsTransientBusy([busy, new("Core", Outcome.Verified, "already set")]),
+            "unexpected or mixed outcomes are not transient");
+        rig.Fault = null;
+        Check(session.Execute(Request).Single().Status == Outcome.Verified, "the next request probes again");
+
+        rig.Fault = "complete";
+        using var amd = UxtuMini.Core.Amd.AmdAdapter.Simulate(Cpu, _ => 0xFCu);
+        var interrupted = new TuningSession(amd, Cpu, rig, () => null).Execute(Request);
+        Check(interrupted[0].TransientBusy && interrupted[^1].Status == Outcome.Unknown &&
+            !TuningSession.IsTransientBusy(interrupted) && rig.Pending,
+            "a failed durable completion takes precedence over firmware busy");
+    }
+
     private static void AfterDispatch()
     {
         foreach (var fault in new[] { "apply", "complete", "empty", "unknown", "restore" })
@@ -197,6 +225,8 @@ internal static class SessionCases
         public Capabilities Probe()
         {
             Record("probe");
+            if (Fault == "busy")
+                return Capabilities.Busy("fixture", new HardwareBusyException("PCI access busy. No command sent."));
             // Include positive values to exercise the separate release policy.
             return new("fixture", new(-50, 30), ControlRange.Disabled("no cache"), new(60, 100));
         }

@@ -133,6 +133,12 @@ internal static class ReapplyOptionsCases
                 Right(w.ReapplySecondsLabel) <= Left(w.ReapplySeconds) + 1,
                 $"{name}: the options fit on Home with room for the interval label");
             ComboBox interval = w.ReapplySeconds;
+            string status = state switch { "default" => "", "paused" => "Paused", _ => "Scheduled" };
+            Check(w.RepeatStatus.Text == status && AutomationProperties.GetItemStatus(interval) == status &&
+                (status == "" ? w.RepeatBadge.Visibility == Visibility.Collapsed :
+                    w.RepeatBadge.Visibility == Visibility.Visible &&
+                    Right(w.ReapplySecondsLabel) <= Left(w.RepeatBadge) && Right(w.RepeatBadge) < Left(interval)),
+                $"{name}: the repeat status fits between the label and dropdown");
             // WPF rounds 38 logical pixels to 38.4 at 125% scaling. Compare
             // the actual sizes and positions against the rendered inputs below.
             Check(w.ReapplyPanel.IsAncestorOf(interval) && interval.Visibility == Visibility.Visible &&

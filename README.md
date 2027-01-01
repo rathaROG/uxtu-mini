@@ -85,17 +85,36 @@ Mini waits for your desktop to unlock. With the reminder on, the **10-second cou
 
 Repeats run while Mini is open, including in the tray. Mini checks the approved settings before each repeat. Intel skips writes when every selected value already matches exactly. AMD sends the selected values again because readback is unavailable. Each interval starts when the previous check finishes. Changing the interval restarts the timer without applying anything immediately.
 
+When you select an interval, the word beside **Reapply every** shows its status. Hover over the word or dropdown for details.
+
+| Status | Meaning |
+| --- | --- |
+| **Scheduled** | Mini will start repeating after it successfully applies the selected values at your next sign-in. |
+| **Running** | Mini is checking the selected values at the chosen interval. |
+| **Waiting** | Mini skipped a check and will try again at the next interval. |
+| **Stopped** | The schedule ended for this sign-in. Check the message in Mini and whether **Apply at sign-in** is still on. |
+| **Paused** | You turned off **Apply at sign-in** and Mini remembers your selection. |
+| **Off** | No values are selected for sign-in. |
+
+Locking Windows, switching to the secure desktop for an administrator prompt, or briefly losing access to the CPU or Windows startup history can delay a repeat. Mini checks again at the next interval without sending catch-up requests. Opening **Reset** holds off repeats while the dialog is open. Cancelling leaves the schedule intact.
+
+If AMD firmware reports **Busy** partway through a repeat, Mini keeps the saved values and tries the full request again at the next interval only when the same commands and values were already accepted in this session. A busy reply during the initial sign-in request never starts repeats.
+
 | To do this | Choose |
 | --- | --- |
 | Stop repeats and keep the one-time sign-in request | Set **Reapply every** to **None**. |
 | Pause automatic CPU changes and keep Mini starting with Windows | Turn off **Apply at sign-in**. Mini remembers your selections for the next time you enable it. |
 | Stop Mini starting with Windows and clear active or paused selections | Turn off **Settings → Start at Windows sign-in**. |
 
-Repeats also stop when you edit a CPU value, change the selected targets, choose **Check again**, suspend Windows or exit Mini. Mini stops the schedule if a request fails or the desktop is locked when a repeat is due. Waking the computer or reopening Mini does not restart the schedule.
+You can keep typing in the temperature and voltage boxes during a check. Editing stops future repeats. A request already sent can finish, and your new text stays pending until you choose **Apply** or **Discard**.
+
+Repeats also stop when you change the selected targets, start a manual request, confirm **Reset**, choose **Check again**, suspend Windows or exit Mini. Waking the computer or reopening Mini does not restart the schedule.
 
 ### Check the outcome
 
-The tray status shows the outcome. A temporary conflict can skip one sign-in. A BIOS version change, missed startup, unverifiable shutdown, partial write or failed request can turn **Apply at sign-in** off. Applying a different value, adding an unapproved setting or requesting a zero offset clears approval. Repeating an approved nonzero setting successfully keeps the selection.
+If an automatic request fails, Mini shows **Reapply failed** for three seconds at the top of the desktop. It leaves keyboard and mouse input alone and works even with the game overlay and countdown reminder off. The reason remains in Mini. If Mini is hidden in the tray and **Apply at sign-in** turns off or you need to restart Windows, Mini also sends a tray notification. Temporary waits and deliberate skips do not show a failure popup.
+
+A temporary conflict can skip the initial sign-in request. A BIOS version change, missed startup, unverifiable shutdown, firmware rejection, partial write or uncertain result can turn **Apply at sign-in** off. Applying a different value manually, adding an unapproved setting or requesting a zero offset clears approval. Repeating an approved nonzero setting successfully keeps the selection.
 
 If Mini cannot verify the session in which an undervolt was applied, it leaves the affected fields blank and excludes voltage from **Apply saved**. A previously approved temperature may still reapply after a compatible upgrade. Check stability before entering voltage again. A temperature-only request cannot clear a voltage warning. Use **Reset** if you want to discard the saved settings.
 

@@ -3,6 +3,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using UxtuMini.Core;
 using UxtuMini.Platform;
 
@@ -13,6 +14,8 @@ public partial class MainWindow
     // Only the process that completed the sign-in request can start a timer.
     private SignInPlan? appliedAtSignIn;
     private CancellationTokenSource? repeatDelay;
+    private const string DesktopUnavailable = "Waiting for the Windows desktop to unlock.";
+    private string? repeatWaitingReason, repeatStoppedReason;
 
     private void InitializeReapplyOptions()
     {
@@ -34,20 +37,59 @@ public partial class MainWindow
         Save();
     }
 
-    private void DescribeRepeat()
+    private (string Label, string Brush, string Tip) RepeatFeedback()
     {
-        ReapplySeconds.ToolTip = repeatDelay != null
-            ? "Periodic reapply is running. Choose None to stop."
-            : "Repeats start after Mini applies the selected values at sign-in. Choose None to apply only once.";
+        if (prefs.ReapplySeconds == 0)
+            return ("", "SecondaryBrush", "Apply once at sign-in. Select an interval to repeat afterward.");
+        if (repeatDelay != null)
+            return repeatWaitingReason != null
+                ? ("Waiting", "WarningBrush", repeatWaitingReason + " Mini will check again at the next interval.")
+                : ("Running", "AccentBrush", "Periodic reapply is running. Choose None to stop.");
+        if (repeatStoppedReason != null) return ("Stopped", "WarningBrush", repeatStoppedReason);
+        if (approval != null) return ("Scheduled", "SecondaryBrush", "Starts after Mini applies these values at your next sign-in.");
+        if (PausedTargets != null) return ("Paused", "SecondaryBrush", "Turn on Apply at sign-in to resume at your next sign-in.");
+        return ("Off", "SecondaryBrush", "Select the values to apply at sign-in first.");
     }
 
-    private void StopRepeating()
+    private void DescribeRepeat()
+    {
+        var (label, brush, tip) = RepeatFeedback();
+        RepeatBadge.Visibility = ShowIf(label.Length > 0);
+        RepeatStatus.Text = label;
+        RepeatStatus.SetResourceReference(ForegroundProperty, brush);
+        RepeatBadge.ToolTip = ReapplySeconds.ToolTip = tip;
+        System.Windows.Automation.AutomationProperties.SetItemStatus(ReapplySeconds, label);
+    }
+
+    private void SetRepeatProgress(string? waiting)
+    {
+        if (repeatDelay == null) return;
+        repeatWaitingReason = waiting;
+        DescribeRepeat();
+        tray?.SetReapplyStatus(waiting == null ? TrayReapplyStatus.RepeatRunning : TrayReapplyStatus.RepeatWaiting);
+    }
+
+    private void StopRepeating(string? reason = null)
     {
         appliedAtSignIn = null;
         var pending = repeatDelay;
         repeatDelay = null;
+        if (pending == null) return;
+        repeatWaitingReason = null;
+        repeatStoppedReason = reason;
         pending?.Cancel();
         DescribeRepeat();
+        if (reason != null && !Stopping) tray?.SetReapplyStatus(TrayReapplyStatus.RepeatIdle);
+    }
+
+    private void FailRepeat(string reason)
+    {
+        StopRepeating();
+        repeatStoppedReason = reason;
+        DescribeRepeat();
+        var message = reason.StartsWith(SignInPlan.DisabledMessage, StringComparison.Ordinal)
+            ? reason : "Periodic reapply stopped. " + reason;
+        ReportAutomaticFailure(TrayReapplyStatus.RepeatStopped, message);
     }
 
     private void StartRepeating(SignInPlan plan)
@@ -55,9 +97,15 @@ public partial class MainWindow
         StopRepeating();
         if (Stopping || suspended || approval != plan || signInServices == null) return;
         appliedAtSignIn = plan;
-        if (plan.ReapplySeconds == 0) return;
+        repeatStoppedReason = null;
+        if (plan.ReapplySeconds == 0)
+        {
+            DescribeRepeat();
+            tray?.SetReapplyStatus(plan.Unverified ? TrayReapplyStatus.Accepted : TrayReapplyStatus.Applied);
+            return;
+        }
         repeatDelay = new CancellationTokenSource();
-        DescribeRepeat();
+        SetRepeatProgress(null);
         _ = RepeatAsync(plan, repeatDelay);
     }
 
@@ -71,21 +119,38 @@ public partial class MainWindow
             while (true)
             {
                 await signInServices!.WaitForRepeat(plan.ReapplySeconds, token);
-                if (token.IsCancellationRequested || Stopping || suspended || approval != plan ||
-                    DiscardButton.IsEnabled || !signInServices.DesktopReady()) return;
-                if (busy || checkingStartup || updatingReapply || ReapplySeconds.IsDropDownOpen) continue;
-                if (!await SubmitAsync(plan.Targets, plan, token, repeating: true)) return;
+                if (token.IsCancellationRequested || Stopping || suspended) return;
+                if (approval != plan || DiscardButton.IsEnabled)
+                {
+                    StopRepeating("The selected CPU settings changed.");
+                    return;
+                }
+                if (confirmingReset || busy || checkingStartup || updatingReapply || ReapplySeconds.IsDropDownOpen) continue;
+                if (!signInServices.DesktopReady())
+                {
+                    SetRepeatProgress(DesktopUnavailable);
+                    continue;
+                }
+                // CPU inputs stay enabled throughout. Action buttons can be
+                // temporarily disabled. Restore their focus only if the user
+                // stayed in this window and hasn't moved to another control.
+                var focused = IsKeyboardFocusWithin ? Keyboard.FocusedElement as UIElement : null;
+                bool completed = await SubmitAsync(plan.Targets, plan, token, repeating: true);
+                if (!Stopping && !suspended && IsActive && focused is { IsEnabled: true, IsVisible: true } &&
+                    (Keyboard.FocusedElement == null || Keyboard.FocusedElement == this))
+                    focused.Focus();
+                if (!completed)
+                {
+                    if (!token.IsCancellationRequested && !Stopping && !suspended)
+                        FailRepeat("Mini could not confirm the saved sign-in settings.");
+                    return;
+                }
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception ex)
         {
-            if (!token.IsCancellationRequested && !Stopping)
-            {
-                string message = "Periodic reapply stopped. " + ex.Message;
-                Notice(message);
-                tray?.SetReapplyStatus(TrayReapplyStatus.RepeatStopped, message);
-            }
+            if (!token.IsCancellationRequested && !Stopping) FailRepeat(ex.Message);
         }
         finally
         {
@@ -109,6 +174,8 @@ public partial class MainWindow
         var previous = approval;
         bool reschedule = previous != null && previous == appliedAtSignIn;
         CancelCountdown("The reapply interval changed.");
+        repeatStoppedReason = null;
+        DescribeRepeat();
         if (previous == null)
         {
             // The interval is only a draft until a target is explicitly selected.
@@ -137,6 +204,7 @@ public partial class MainWindow
         catch (Exception ex)
         {
             prefs.ReapplySeconds = previous.ReapplySeconds;
+            if (reschedule) repeatStoppedReason = "Mini could not save the new interval. " + ex.Message;
             RefreshReapplySeconds();
             failure = ex.Message;
         }

@@ -27,13 +27,13 @@ internal static class SignInPlanCases
             return j;
         }
 
-        SignInPlan Arm()
+        SignInPlan Arm(int seconds = 0)
         {
             current = Guid.NewGuid().ToString("N");
             using var adapter = AmdAdapter.Simulate(cpu, _ => 1);
             var j = Open();
             new TuningSession(adapter, cpu, j, () => null).Execute(target);
-            return SignInPlan.Approve(j, cpu, target, adapter.Probe(), first, "A");
+            return SignInPlan.Approve(j, cpu, target, adapter.Probe(), first, "A", reapplySeconds: seconds);
         }
 
         try
@@ -43,6 +43,11 @@ internal static class SignInPlanCases
             Check(Open().ApprovedFor(cpu) == approved && Open("someone else").ApprovedFor(cpu) == null &&
                   Open().ApprovedFor(cpu with { Model = 69 }) == null, "Exact identity and account for approval");
             Check(SignInPlan.Claim(Open(), cpu, first, "A", true) == null, "No repeat countdown in approval session");
+            bool missingHistory = false;
+            try { SignInPlan.Claim(Open(), cpu, null, "A", true); }
+            catch (SignInInfoUnavailableException) { missingHistory = true; }
+            Check(missingHistory && Open().ApprovedFor(cpu) == approved,
+                "A history read failure on a matching boot blocks the request without erasing consent");
             using var accepting = AmdAdapter.Simulate(cpu, _ => 1);
             foreach (var unapproved in new[] { new TuneRequest(83), new TuneRequest(Core:-22), new TuneRequest(Cache:-12) })
             {
@@ -70,7 +75,7 @@ internal static class SignInPlanCases
                 Check(stopped && Open().ApprovedFor(cpu) == null, $"Disarm on {failure}");
             }
 
-            foreach (string outcome in new[] { "accepted", "blocked", "cancelled", "rejected", "unknown" })
+            foreach (string outcome in new[] { "accepted", "blocked", "cancelled", "busy", "later busy", "rejected", "unknown" })
             {
                 var old = Arm();
                 current = Guid.NewGuid().ToString("N");
@@ -88,6 +93,7 @@ internal static class SignInPlanCases
                     using var data = System.Text.Json.JsonDocument.Parse(File.ReadAllText(path));
                     pending |= data.RootElement.GetProperty("State").GetString() == "Pending" &&
                         data.RootElement.GetProperty("SignInRevision").GetGuid() == plan.Revision;
+                    if (outcome == "busy" || calls.Count == 2 && outcome == "later busy") return 0xFCu;
                     if (calls.Count == 2 && outcome == "unknown") return 0u;
                     if (calls.Count == 2 && outcome == "rejected") return 0xFFu;
                     return 1u;
@@ -98,6 +104,14 @@ internal static class SignInPlanCases
                     Check(plan.MatchesResults(target, actual) && calls.Select(c => c.Argument).SequenceEqual(
                         new uint[] { 84, 84, 0xFFFF4 }) && pending && Open().ApprovedFor(cpu) == plan,
                         "Signed-off AMD temperature and curve replay in order and retain approval");
+                else if (outcome == "busy")
+                {
+                    var reopened = Open();
+                    Check(pending && calls.Count == 1 && TuningSession.IsTransientBusy(actual) &&
+                        reopened.ApprovedFor(cpu) == plan && reopened.CanReapply(cpu) && reopened.LastFor(cpu) == null &&
+                        SignInPlan.Claim(reopened, cpu, second, "A", true) == null,
+                        "A busy first automatic command durably restores approval and keeps this logon consumed");
+                }
                 else if (outcome is "cancelled" or "blocked")
                     Check(calls.Count == 0 && Open().ApprovedFor(cpu) == plan &&
                         SignInPlan.Claim(Open(), cpu, second, "A", true) == null,
@@ -108,7 +122,61 @@ internal static class SignInPlanCases
                         j.ApprovedFor(cpu) == null, "Interrupted pair skips curve and stays disarmed");
                     if (outcome == "unknown")
                         Check(j.BlockReason() != null, "Unknown sign-in write keeps restart guard");
+                    if (outcome == "later busy")
+                        Check(Open().PartialFor(cpu) && Open().SavedFor(cpu)?.Temperature == null,
+                            "An initial sign-in with a busy second command still invalidates the partial temperature");
                 }
+            }
+
+            foreach (string scenario in new[] { "repeat", "manual apply", "manual history", "new sign-in",
+                "changed step", "changed domain", "extra step", "sent after busy", "save failed" })
+            {
+                Arm(seconds: 5);
+                var now = first with { Logon = "next" };
+                var plan = SignInPlan.Claim(Open(), cpu, now, "A", true)!;
+                bool failSave = false;
+                var j = new SessionJournal(() => failSave ? throw new IOException("Completion failed") : path,
+                    () => current, () => "admin");
+                Check(j.BlockReason() == null, "Clean journal before " + scenario);
+                if (scenario != "manual history")
+                {
+                    var initial = new TuningSession(accepting, cpu, j, () => null);
+                    j.DispatchApproved(cpu, plan, () => initial.Execute(target));
+                }
+                var before = File.ReadAllText(path);
+                int calls = 0;
+                using var driver = AmdAdapter.Simulate(cpu, _ =>
+                {
+                    if (++calls == 1) return 1u;
+                    failSave = scenario == "save failed";
+                    return 0xFCu;
+                });
+                var session = new TuningSession(driver, cpu, j, () => null);
+                IReadOnlyList<OperationResult> Send()
+                {
+                    if (scenario is not ("changed step" or "changed domain" or "extra step" or "sent after busy"))
+                        return session.Execute(target);
+                    j.Begin(cpu, target);
+                    var steps = driver.Apply(target).ToList();
+                    if (scenario == "changed step") steps[0] = steps[0] with { Label = "Different" };
+                    if (scenario == "changed domain") steps[1] = steps[1] with { Domain = VoltageDomain.Core };
+                    if (scenario == "extra step") steps.Add(new("Unexpected", Outcome.Skipped, "skipped"));
+                    if (scenario == "sent after busy") steps[2] = steps[2] with { Status = Outcome.Accepted };
+                    j.Complete(false, steps);
+                    return steps;
+                }
+                var result = scenario == "manual apply" ? Send() :
+                    j.DispatchApproved(cpu, plan, Send, repeating: scenario != "new sign-in");
+                failSave = false;
+                Check(calls == 2 && result[1].TransientBusy, "Second command busy during " + scenario);
+                if (scenario == "repeat")
+                    Check(File.ReadAllText(path) == before && Open().ApprovedFor(cpu) == plan &&
+                        SignInPlan.Claim(Open(), cpu, now, "A", true) == null,
+                        "A matching busy repeat restores the exact protected journal and keeps the logon consumed");
+                else if (scenario == "save failed")
+                    Check(result.Last().Status == Outcome.Unknown && j.ApprovedFor(cpu) == null && j.BlockReason() != null,
+                        "A failed restoration leaves the pending restart guard and cannot authorize another tick");
+                else Check(Open().ApprovedFor(cpu) == null, "A later busy step cannot preserve approval for " + scenario);
             }
 
             Arm();

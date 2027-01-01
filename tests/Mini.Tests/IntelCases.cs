@@ -317,13 +317,23 @@ public static partial class IntelCases
             "only the successful thermal change is eligible for restore");
         d = new Device { RejectVerification = 0 };
         Check(d.Create().Apply(new(Core: -20))[0].Status == Outcome.Unknown, "unreadable verification");
+        var id = new CpuIdentity("GenuineIntel", 6, 0x9E, 1, "Intel test");
+        using var held = new IntelAdapter(id, _ => throw new HardwareBusyException("Intel MSR interface busy."),
+            (_, _) => throw new Exception("Unexpected tuning while busy"));
+        probe = held.ProbeFor(new(Core: -20));
+        Check(probe.AccessBusy && !probe.Core.Available && !probe.Temperature.Available,
+            "a busy interface is distinct from a disabled Intel control");
+        results = held.Apply(new(85, -20));
+        Check(TuningSession.IsTransientBusy(results) && results[0].Status == Outcome.NotSent &&
+            results[1].Status == Outcome.Skipped, "pre-dispatch MSR contention leaves the whole batch unsent");
         d = new Device { Busy = true };
         Check(d.Create().Apply(new(Core: -20))[0].Status == Outcome.NotSent && d.Writes.Count == 0,
             "timeout before dispatch");
         d = new Device { LoseResponse = 0 };
         cpu = d.Create();
         results = cpu.Apply(new(85, -20, -20));
-        Check(results[0].Status == Outcome.Verified && results[1].Status == Outcome.Unknown &&
+        Check(!TuningSession.IsTransientBusy(results) &&
+            results[0].Status == Outcome.Verified && results[1].Status == Outcome.Unknown &&
             results[2].Status == Outcome.Skipped && !cpu.CanRestore && d.Writes.SequenceEqual([-1, 0]),
             "ambiguous dispatch stops remaining changes without retry");
     }

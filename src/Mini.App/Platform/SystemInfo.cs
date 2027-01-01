@@ -125,7 +125,7 @@ internal static class SystemInfo
         bool acquired;
         try { acquired = mutex.WaitOne(TimeSpan.FromSeconds(2)); }
         catch (AbandonedMutexException) { acquired = true; }
-        if (!acquired) throw new TimeoutException("Another Mini session is tuning the CPU.");
+        if (!acquired) throw new HardwareBusyException("Another Mini session is tuning the CPU.");
         try { return work(); }
         finally { mutex.ReleaseMutex(); }
     }

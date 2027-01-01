@@ -90,12 +90,16 @@ public sealed class IntelAdapter : ICpuAdapter
                                 return range with { ExactOffset = true };
                             return range;
                         }
-                        catch (Exception ex) when (HardwareError(ex)) { return ControlRange.Disabled(ex.Message); }
+                        catch (Exception ex) when (ex is not HardwareBusyException && HardwareError(ex))
+                        {
+                            return ControlRange.Disabled(ex.Message);
+                        }
                     }
                     return new Capabilities(name, Check(IntelField.Core, request?.Core),
                         Check(IntelField.Cache, request?.Cache), Check(IntelField.Temperature, request?.Temperature));
                 });
             }
+            catch (HardwareBusyException ex) { return Capabilities.Busy(name, ex); }
             catch (Exception ex) when (HardwareError(ex)) { return Unavailable(ex.Message); }
         }
     }
@@ -203,7 +207,8 @@ public sealed class IntelAdapter : ICpuAdapter
         }
         catch (Exception ex) when (HardwareError(ex) && index < fields.Length)
         {
-            results[index] = new(fields[index].ToString(), Outcome.NotSent, ex.Message, Domain(fields[index]));
+            results[index] = new(fields[index].ToString(), Outcome.NotSent, ex.Message, Domain(fields[index]))
+                { TransientBusy = ex is HardwareBusyException };
             return results;
         }
     }

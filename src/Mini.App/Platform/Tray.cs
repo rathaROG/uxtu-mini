@@ -10,18 +10,20 @@ using System.Windows.Threading;
 
 namespace UxtuMini.Platform;
 
-internal enum TrayReapplyStatus { Off, Enabled, Waiting, Applied, Accepted, UserSkipped, Skipped, Failed, Disabled, Check, RepeatStopped }
+internal enum TrayReapplyStatus { Off, Enabled, Waiting, Applied, Accepted, UserSkipped, Skipped, Failed, Disabled, Check,
+    RepeatRunning, RepeatWaiting, RepeatIdle, RepeatStopped }
 
 // Keep the tooltip through Explorer restarts. A warning is transient and
 // remains pending only until the shell accepts it or the user opens Mini.
 internal sealed class TrayFeedback
 {
+    private enum WarningLevel { None, Normal, Urgent }
     internal string Tip { get; private set; } = "UXTU Mini";
     internal int Generation { get; private set; }
     private string? pending;
-    private bool notified;
+    private WarningLevel queued, published;
 
-    internal bool Update(TrayReapplyStatus status, string? reason, bool hidden)
+    internal bool Update(TrayReapplyStatus status, string? reason, bool hidden, bool notify = true)
     {
         var (label, warn) = status switch
         {
@@ -35,35 +37,60 @@ internal sealed class TrayFeedback
             TrayReapplyStatus.Failed => ("Sign-in request failed", true),
             TrayReapplyStatus.Disabled => ("Mini turned off Apply at sign-in", true),
             TrayReapplyStatus.Check => ("Check settings after resume", true),
+            TrayReapplyStatus.RepeatRunning => ("Periodic reapply running", false),
+            TrayReapplyStatus.RepeatWaiting => ("Waiting for the next reapply check", false),
+            TrayReapplyStatus.RepeatIdle => ("Periodic reapply stopped for this sign-in", false),
             TrayReapplyStatus.RepeatStopped => ("Periodic reapply stopped", true),
             _ => throw new ArgumentOutOfRangeException(nameof(status))
         };
         string tip = "UXTU Mini · " + label;
-        string? warning = warn && hidden && !notified ? WarningText(reason) : null;
-        if (tip == Tip && warning == pending) return false;
-        (Tip, pending) = (tip, warning);
+        // A lost approval or required restart gets one balloon even if a
+        // desktop popup appeared or Explorer already accepted a lesser warning.
+        var level = WarningLevel.None;
+        if (hidden && warn)
+        {
+            if (status is TrayReapplyStatus.Disabled or TrayReapplyStatus.Failed ||
+                reason?.StartsWith(SignInPlan.DisabledMessage, StringComparison.Ordinal) == true ||
+                reason?.Contains("Restart Windows", StringComparison.OrdinalIgnoreCase) == true)
+                level = WarningLevel.Urgent;
+            else if (queued == WarningLevel.Urgent) return false;
+            else if (notify) level = WarningLevel.Normal;
+        }
+        if (level <= published) level = WarningLevel.None;
+        string? warning = level == WarningLevel.None ? null : WarningText(reason);
+        if (tip == Tip && warning == pending && queued == level) return false;
+        // A normal balloon may already be in flight. Its completion cannot
+        // acknowledge the urgent warning that replaced it.
+        if (level == WarningLevel.Urgent && queued != level) Generation++;
+        (Tip, pending, queued) = (tip, warning, level);
         return true;
     }
 
     internal string? Warning(bool hidden)
     {
-        if (!hidden) pending = null;
+        if (!hidden) ClearPending();
         return pending;
     }
 
     internal void Opened()
     {
         Generation++;
-        notified = false;
-        pending = null;
+        published = WarningLevel.None;
+        ClearPending();
     }
 
     internal void Published(int generation)
     {
         // A slow shell request from before the user opened Mini must not
         // consume the next warning when the window is hidden again.
-        if (generation != Generation) return;
-        notified = true;
+        if (generation != Generation || pending == null) return;
+        published = queued;
+        ClearPending();
+    }
+
+    private void ClearPending()
+    {
+        queued = WarningLevel.None;
         pending = null;
     }
 
@@ -152,9 +179,9 @@ internal sealed class Tray : IDisposable
         if (owner.IsVisible) feedback.Opened();
     }
 
-    internal void SetReapplyStatus(TrayReapplyStatus status, string? reason = null)
+    internal void SetReapplyStatus(TrayReapplyStatus status, string? reason = null, bool notify = true)
     {
-        if (disposed || !feedback.Update(status, reason, !owner.IsVisible)) return;
+        if (disposed || !feedback.Update(status, reason, !owner.IsVisible, notify)) return;
         if (simulatedRegistration != null) return;
         statusChanged = true;
         Refresh();

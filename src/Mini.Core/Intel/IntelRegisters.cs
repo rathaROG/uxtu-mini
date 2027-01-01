@@ -25,7 +25,7 @@ internal sealed class IntelRegisters(int model, Func<uint, ulong> read, Action<u
         using var mutex = new Mutex(false, @"Global\Access_MSR");
         try
         {
-            if (!mutex.WaitOne(250)) throw new TimeoutException("Intel MSR interface busy.");
+            if (!mutex.WaitOne(250)) throw new HardwareBusyException("Intel MSR interface busy.");
         }
         catch (AbandonedMutexException)
         {

@@ -34,6 +34,7 @@ public sealed class AmdAdapter : ICpuAdapter
             if (simulation != null || (!caps.Core.Available && !caps.Temperature.Available)) return caps;
             // Check driver access only. No test writes or unvalidated readback commands.
             try { return SmuTransport.WithDevice(cpu, _ => caps); }
+            catch (HardwareBusyException ex) { return Capabilities.Busy(caps.Platform, ex); }
             catch (Exception ex) when (SmuTransport.IsTransportError(ex))
             {
                 return AmdLimits.Describe(platform, cpu.Name, ex.Message);
@@ -81,7 +82,7 @@ public sealed class AmdAdapter : ICpuAdapter
 
                     results[i] = new(step.Label, reply.Status,
                         $"{step.Display} · payload 0x{step.Payload:X2} · {trace} · {reply.Detail}", step.Domain)
-                        { Message = reply.Detail };
+                        { Message = reply.Detail, TransientBusy = reply.RawStatus == 0xFC };
                     if (reply.Status == Outcome.Unknown) uncertain = true;
                     if (reply.Status != Outcome.Accepted) break;
                 }
@@ -104,7 +105,8 @@ public sealed class AmdAdapter : ICpuAdapter
                 }
                 catch (Exception ex) when (!started && SmuTransport.IsTransportError(ex))
                 {
-                    results[0] = new(steps[0].Label, Outcome.NotSent, ex.Message);
+                    results[0] = new(steps[0].Label, Outcome.NotSent, ex.Message)
+                        { TransientBusy = ex is HardwareBusyException };
                 }
             }
             return results;

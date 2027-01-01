@@ -1,0 +1,35 @@
+<Window x:Class="UxtuMini.ReapplyPopup" x:ClassModifier="internal"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="UXTU Mini · Reapply failed" WindowStyle="None" ResizeMode="NoResize"
+        WindowStartupLocation="Manual" SizeToContent="Height" UseLayoutRounding="True"
+        AllowsTransparency="True" Background="Transparent" ShowInTaskbar="False" Topmost="True"
+        ShowActivated="False" Focusable="False" IsHitTestVisible="False"
+        FontFamily="Segoe UI" FontSize="14" TextOptions.TextFormattingMode="Display"
+        Foreground="{DynamicResource ForegroundBrush}">
+    <Border x:Name="Surface" Background="{DynamicResource CardBrush}" CornerRadius="12"
+            BorderBrush="{DynamicResource TrackBrush}" BorderThickness="1" Padding="16,13">
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <Grid Width="32" Height="32" VerticalAlignment="Top" Margin="0,2,12,0">
+                <Ellipse Fill="{DynamicResource DangerBrush}" Opacity="0.13"/>
+                <Path Stroke="{DynamicResource DangerBrush}" StrokeThickness="2.25"
+                      StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                      Data="M11,11 L21,21 M21,11 L11,21"/>
+            </Grid>
+            <StackPanel Grid.Column="1">
+                <DockPanel>
+                    <TextBlock DockPanel.Dock="Right" Text="UXTU Mini" FontSize="12"
+                               Foreground="{DynamicResource SecondaryBrush}" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="Heading" Text="Reapply failed" FontSize="16" FontWeight="SemiBold"/>
+                </DockPanel>
+                <TextBlock x:Name="Detail" Margin="0,4,0,0" Foreground="{DynamicResource SecondaryBrush}"
+                           LineHeight="20" LineStackingStrategy="BlockLineHeight" MaxHeight="60"
+                           TextWrapping="Wrap" TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Assertive"/>
+            </StackPanel>
+        </Grid>
+    </Border>
+</Window>

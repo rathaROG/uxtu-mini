@@ -57,7 +57,7 @@ internal sealed class SmuTransport(Func<uint, uint> read, Action<uint, uint> wri
     {
         try
         {
-            if (!mutex.WaitOne(250)) throw new TimeoutException("PCI access busy. No command sent.");
+            if (!mutex.WaitOne(250)) throw new HardwareBusyException("PCI access busy. No command sent.");
         }
         catch (AbandonedMutexException)
         {

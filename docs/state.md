@@ -32,6 +32,8 @@ Use the [README](../README.md) for user steps and the [hardware guide](hardware.
 | Result | Effect |
 | --- | --- |
 | No command sent | Failed validation creates no dispatch record. After `Begin`, a confirmed `NotSent` with only optional `Skipped` steps restores the prior entry if present, including any consumed logon. |
+| Firmware busy on the first automatic command | If every later step was skipped, restore the exact previous entry, including the claimed logon. This preserves approval without treating the busy response as a success. |
+| Firmware busy later in an identical AMD repeat | Restore the previous entry only after the [periodic checks](#periodic-reapply) confirm that all commands and targets were already accepted. Manual requests and the initial sign-in attempt follow the normal partial failure rules. |
 | Known outcome | `Complete` merges successful fields into `SavedInputs` and same-boot `LastSent`. Intel requires `Verified` and AMD requires `Accepted`. Partial AMD temperature acceptance clears the saved temperature and flags an uncertain effective limit. |
 | Uncertain write or failed journal completion | `Unknown` or a surviving `Pending` blocks further tuning for the boot. Restart Windows. Never retry a possibly sent command automatically. |
 
@@ -73,7 +75,14 @@ When Intel offset history is missing, Mini can offer exactly reproducible negati
 
 Mini schedules repeats only after it successfully applies the selected values at sign-in and the refreshed approval still matches the claimed plan. Loading preferences, opening Mini manually, skipping a sign-in or resuming from sleep cannot start the loop. Each interval runs from the end of the last check. Changing the interval replaces a pending delay without sending a request. **None** cancels the delay and keeps **Apply at sign-in** enabled.
 
-Every repeat goes through the same protected authorization, session, desktop, driver and conflict checks. Matching Intel readbacks skip dispatch and journal writes. AMD has no target readback, so Mini sends the selected values again. Each dispatch uses the normal session journal. The **Apply at sign-in** label in request details and badge tooltips identifies both the initial request and its repeats. Successful repeats stay out of the bounded diagnostic log. A refusal, failure or changed approval stops the loop. Edits, pause, Reset, recheck, shutdown and maintenance cancel pending work.
+Every repeat goes through the same protected authorization, session, desktop, driver and conflict checks. Matching Intel readbacks skip dispatch and journal writes. AMD has no target readback, so Mini sends the selected values again. Each dispatch uses the normal session journal. The **Apply at sign-in** label in request details and badge tooltips identifies both the initial request and its repeats. Successful and deferred checks stay out of the bounded diagnostic log.
+
+- A locked or secure desktop defers the tick, including loss of input immediately before dispatch. A temporary failure to read Windows startup history or the BIOS version blocks that tick. A changed boot marker, logon, known BIOS version or disabled startup task still invalidates approval.
+- Sensor and writer lock contention, busy Intel MSR or PCI access and an explicit AMD busy response can defer a repeat. [TuningSession.IsTransientBusy](../src/Mini.Core/TuningSession.cs) covers first-step contention followed only by skipped operations. A busy initial sign-in request cannot start repeats.
+- For a later AMD `0xFC`, [SessionJournal](../src/Mini.App/Platform/SessionJournal.cs) requires an active repeat and an identical, fully accepted automatic request on this boot. The approval, saved values, last sent values and ordered commands must match. Every step before the busy response must be accepted and every later step skipped. Only a successful journal restoration permits another interval. Other partial failures, uncertain writes and failed journal saves stop the schedule.
+- Deferred ticks preserve the last confirmed field badges. The next interval runs the full checks again. The CPU editor stays enabled during a repeat and its refresh. Typing cancels any pending dispatch. If the command has already gone out, Mini binds the result to the original values and preserves the new draft. Pause, manual requests, confirmed Reset, recheck, suspend, shutdown and maintenance also cancel pending work.
+
+[MainWindow.Repeat](../src/Mini.App/MainWindow.Repeat.cs) shows a [one-word status](../README.md#change-or-stop-repeats) when an interval is selected. [ReapplyNotification](../src/Mini.App/ReapplyNotification.xaml.cs) shows failures for three seconds without taking focus or intercepting clicks. It reuses one window and works independently of the game overlay. A successful popup normally suppresses the tray balloon. If approval is lost or a restart is required, [TrayFeedback](../src/Mini.App/Platform/Tray.cs) also queues one warning while Mini is hidden, even if an ordinary warning already appeared. Opening Mini resets that limit.
 
 ### Boot history and upgrades
 
@@ -85,7 +94,7 @@ Journal schema 2 and approval `ReleaseSeries` are independent. Legacy unresolved
 
 ## Reset and recovery
 
-[ResetAsync](../src/Mini.App/MainWindow.xaml.cs) cancels any countdown or pending repeat and asks for confirmation. Under the writer mutex it checks that the journal still matches the captured reset token. A pending or unknown record requires a verified different boot. A changed record or failed save stops the restart.
+[ResetAsync](../src/Mini.App/MainWindow.xaml.cs) cancels an initial sign-in countdown and asks for confirmation. The modal dialog blocks repeat ticks while open. Cancel leaves an existing schedule alone, so it cannot revive a timer cancelled by suspend or exit. Confirm stops repeats. Under the writer mutex Mini checks that the journal still matches the captured reset token. A pending or unknown record requires a verified different boot. A changed record or failed save stops the restart.
 
 Reset clears saved targets, dispatch history, review flags and active or paused choices for the matching account and CPU. It discards edits, keeps any current Intel readback and calls [ResetServices](../src/Mini.App/Platform/ResetServices.cs) to request a Windows restart. It never sends a CPU command or calls the adapter’s restore path. If Windows declines, the cleared state persists. Firmware settings, startup task, preferences and stored reports remain intact.
 
@@ -96,6 +105,7 @@ Use [the build guide](build.md) to run the simulated tests. [Program.cs](../test
 - [Saved inputs](../tests/Mini.UiTests/SavedInputsCases.cs) and [Intel readback](../tests/Mini.UiTests/ReadbackCases.cs)
 - [Intel result badges and device details after reopening](../tests/Mini.UiTests/IntelReopenCases.cs)
 - [Sign-in plans](../tests/Mini.UiTests/SignInPlanCases.cs), [boot evidence](../tests/Mini.UiTests/SignInEvidenceCases.cs) and [countdown](../tests/Mini.UiTests/CountdownCases.cs)
-- [Switches and interval layout](../tests/Mini.UiTests/ReapplyOptionsCases.cs) and [periodic reapply](../tests/Mini.UiTests/PeriodicReapplyCases.cs)
+- [Switches and interval layout](../tests/Mini.UiTests/ReapplyOptionsCases.cs), [periodic reapply](../tests/Mini.UiTests/PeriodicReapplyCases.cs) and [editing during a repeat](../tests/Mini.UiTests/RepeatFocusCases.cs)
+- [Failure notifications](../tests/Mini.UiTests/ReapplyNotificationCases.cs) and [tray warnings](../tests/Mini.UiTests/TrayStatusCases.cs)
 - [Approval upgrades](../tests/Mini.UiTests/ApprovalUpgradeCases.cs) and [legacy origins](../tests/Mini.UiTests/LegacyUpgradeCases.cs)
 - [Reset journal](../tests/Mini.UiTests/ResetJournalCases.cs) and [restart behavior](../tests/Mini.UiTests/ResetRestartCases.cs)

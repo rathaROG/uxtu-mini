@@ -136,15 +136,17 @@ public static class AmdCases
 
     private static void CheckFailures()
     {
-        foreach (uint status in new uint[] { 0xFC, 0xFD, 0xFF, 0x03, 0, 0x1FE })
+        foreach (uint status in new uint[] { 0xFC, 0xFD, 0xFF, 0x03, 0, 0x1FC, 0x1FE })
         {
             int calls = 0;
             using var amd = AmdAdapter.Simulate(Granite, _ => { calls++; return status; });
             var result = amd.Apply(new(85, -5));
-            bool unknown = status is 0 or 0x03 or 0x1FE;
+            bool unknown = status is 0 or 0x03 or 0x1FC or 0x1FE;
             Check(result[0].Status == (unknown ? Outcome.Unknown : Outcome.Failed) &&
                 result[1].Status == Outcome.Skipped && calls == 1, $"stop without fallback for {status}");
             Check(result[0].Detail.Contains($"status 0x{status:X2}"), "full-width raw response preserved");
+            Check(TuningSession.IsTransientBusy(result) == (status == 0xFC),
+                $"only an explicit busy reply can defer the whole batch for 0x{status:X}");
             if (!unknown) continue;
             amd.Invalidate();
             Check(amd.Apply(new(Core: 0)).Single().Status == Outcome.NotSent && calls == 1, "uncertain state blocks retry");
@@ -155,6 +157,12 @@ public static class AmdCases
         var partial = pair.Apply(new(85, -5));
         Check(partial.Select(x => x.Status).SequenceEqual([Outcome.Accepted, Outcome.Failed, Outcome.Skipped])
             && sent == 3, "required cHTC failed on both destinations");
+        sent = 0;
+        using var busy = AmdAdapter.Simulate(Fire, _ => ++sent == 1 ? 1u : 0xFCu);
+        partial = busy.Apply(new(85, -5));
+        Check(sent == 2 && partial[0].Status == Outcome.Accepted && partial[1].TransientBusy &&
+            partial[2].Status == Outcome.Skipped && !TuningSession.IsTransientBusy(partial),
+            "busy cHTC after accepted Tctl cannot be retried on the result alone");
         using var timeout = AmdAdapter.Simulate(Granite, _ => throw new TimeoutException());
         var lost = timeout.Apply(new(Core: -8)).Single();
         Check(lost.Status == Outcome.Unknown && lost.Detail.Contains("status none"), "lost reply has no status code");
@@ -246,7 +254,7 @@ public static class AmdCases
             var task = Task.Factory.StartNew(() =>
             {
                 try { SmuTransport.WithLock(mutex, UnexpectedCommand); return false; }
-                catch (TimeoutException) { return true; }
+                catch (HardwareBusyException) { return true; }
             }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
             Check(task.GetAwaiter().GetResult(), "PCI lock timeout");
         }

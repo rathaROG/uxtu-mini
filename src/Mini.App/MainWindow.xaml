@@ -69,7 +69,7 @@
             </StackPanel>
           </DockPanel>
         </Border>
-        <TextBlock x:Name="StartupNotice" Style="{StaticResource Soft}" Margin="2,0,2,12" Visibility="Collapsed"
+        <TextBlock x:Name="StartupNotice" Style="{StaticResource Soft}" Margin="2,0,2,7" Visibility="Collapsed"
                    AutomationProperties.LiveSetting="Polite"/>
         <TextBlock x:Name="VoltageWarning" Style="{StaticResource Soft}" Margin="2,0,2,12" Visibility="Collapsed"
                    AutomationProperties.LiveSetting="Polite" Foreground="{DynamicResource WarningBrush}"
@@ -106,18 +106,21 @@
                           Click="ChangeSkipReminder" ToolTipService.ShowOnDisabled="True"
                           ToolTip="Hold Shift for one second to skip, even when the reminder is off."/>
             <DockPanel x:Name="ReapplyInterval" Margin="0,4,0,0">
-              <DockPanel.Style>
-                <Style TargetType="DockPanel">
-                  <Style.Triggers>
-                    <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".5"/></Trigger>
-                  </Style.Triggers>
-                </Style>
-              </DockPanel.Style>
               <ComboBox x:Name="ReapplySeconds" DockPanel.Dock="Right" Width="120" Height="38"
                         SelectionChanged="ChangeInterval" ToolTipService.ShowOnDisabled="True"
                         AutomationProperties.Name="Reapply interval" AutomationProperties.HelpText="None applies only at sign-in."/>
-              <TextBlock x:Name="ReapplySecondsLabel" Text="Reapply every" VerticalAlignment="Center"
-                         TextWrapping="Wrap" Margin="0,0,8,0"/>
+              <WrapPanel VerticalAlignment="Center">
+                <TextBlock x:Name="ReapplySecondsLabel" Text="Reapply every" VerticalAlignment="Center"
+                           TextWrapping="Wrap" Margin="0,0,9,0"/>
+                <Border x:Name="RepeatBadge" Visibility="Collapsed" VerticalAlignment="Center"
+                        ToolTipService.ShowOnDisabled="True">
+                  <Grid>
+                    <Border Background="{Binding Foreground, ElementName=RepeatStatus}" CornerRadius="10" Opacity=".12"/>
+                    <TextBlock x:Name="RepeatStatus" FontSize="12" FontWeight="SemiBold" Margin="8,2"
+                               AutomationProperties.LiveSetting="Polite"/>
+                  </Grid>
+                </Border>
+              </WrapPanel>
             </DockPanel>
             <TextBlock x:Name="ReapplyStatus" Style="{StaticResource Soft}" Visibility="Collapsed" Margin="0,5,0,0"
                        Foreground="{DynamicResource WarningBrush}" AutomationProperties.LiveSetting="Polite"/>

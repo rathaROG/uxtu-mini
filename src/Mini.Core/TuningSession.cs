@@ -14,6 +14,12 @@ public sealed class TuningSession(ICpuAdapter device, CpuIdentity cpu, IWriteJou
     private bool blocked;
     public bool CanRestore => !blocked && device.CanRestore;
 
+    // Only first-step contention is safe to classify without dispatch history.
+    // A later AMD busy response requires proof of a previously accepted repeat.
+    public static bool IsTransientBusy(IReadOnlyList<OperationResult> results) =>
+        results.Count > 0 && results[0] is { TransientBusy: true, Status: Outcome.NotSent or Outcome.Failed } &&
+        results.Skip(1).All(r => r.Status == Outcome.Skipped);
+
     public static void Validate(Capabilities capabilities, TuneRequest request)
     {
         if (request is { Core: null, Cache: null, Temperature: null })
@@ -36,7 +42,14 @@ public sealed class TuningSession(ICpuAdapter device, CpuIdentity cpu, IWriteJou
         try
         {
             if ((journal.BlockReason() ?? conflict()) is string reason) return Unsent(reason);
-            if (request != null) Validate(device.ProbeFor(request), request);
+            if (request != null)
+            {
+                var controls = device.ProbeFor(request);
+                if (controls.AccessBusy)
+                    return [new("CPU", Outcome.NotSent, controls.Temperature.Unavailable ?? "CPU interface busy.")
+                        { TransientBusy = true }];
+                Validate(controls, request);
+            }
             else if (!CanRestore) return Unsent("No valid restore snapshot.");
             if (stillAllowed != null && !stillAllowed()) return Unsent("Request cancelled before dispatch.");
             journal.Begin(cpu, request);

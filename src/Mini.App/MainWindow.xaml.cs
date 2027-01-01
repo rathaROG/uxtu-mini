@@ -101,6 +101,7 @@ public partial class MainWindow : Window
         {
             closed = true;
             CancelCountdown("Mini exited.");
+            reapplyNotification.Close();
             if (!simulated && tray != null)
             {
                 SystemEvents.PowerModeChanged -= PowerChanged;
@@ -251,7 +252,7 @@ public partial class MainWindow : Window
     {
         if (simulated) return work();
         if (!await HardwareAccess.Gate.WaitAsync(TimeSpan.FromSeconds(5)))
-            throw new TimeoutException("The sensor reader is busy. Check again in Settings.");
+            throw new HardwareBusyException("The sensor reader is busy. Check again in Settings.");
         try { return await Task.Run(() => SystemInfo.Exclusive(work)); }
         finally { HardwareAccess.Gate.Release(); }
     }
@@ -278,7 +279,7 @@ public partial class MainWindow : Window
         if (!busy && !suspended) await RefreshAsync();
     }
 
-    internal async Task RefreshAsync(bool keepEdits = false)
+    internal async Task RefreshAsync(bool keepEdits = false, bool repeating = false)
     {
         if (busy || Stopping || suspended) return;
         if (simulated && !started) overlay.Start();
@@ -290,7 +291,7 @@ public partial class MainWindow : Window
             report = null;
             resetToken = null;
         }
-        Busy(true, "Checking controls…");
+        Busy(true, repeating ? null : "Checking controls…", keepEditor: repeating && !resumed);
         DriverState state = DriverState.Unavailable;
         Capabilities caps;
         TuneRequest? last = null, saved = null;
@@ -408,7 +409,10 @@ public partial class MainWindow : Window
             Core: last?.Core == sentSinceWake.Core ? last?.Core : null);
         var next = new Draft(caps, intel, recent, saved, reviewVoltage: reviewCore, reviewCache: reviewCache,
             offsetsCleared: offsetsCleared);
-        if (keepEdits && !resumed && draft is { Count: > 0 } old && old.CacheOnly == next.CacheOnly &&
+        // A manual NotSent belongs to the edited text. A repeat belongs to
+        // the approved values, before any text typed while it was in flight.
+        if (repeating) next.ShowResults(report, partial, previousRequest);
+        if ((keepEdits || repeating) && !resumed && draft is { Count: > 0 } old && old.CacheOnly == next.CacheOnly &&
             old.CanLink == next.CanLink && !voltageNeedsReview)
         {
             next.Split = old.Split;
@@ -416,7 +420,7 @@ public partial class MainWindow : Window
             if (old.Voltage.Edited) next.Voltage.Text = old.Voltage.Text;
             if (old.Split && old.Cache.Edited) next.Cache.Text = old.Cache.Text;
         }
-        next.ShowResults(report, partial, previousRequest);
+        if (!repeating) next.ShowResults(report, partial, previousRequest);
         SetDraft(next);
         Busy(false);
         if (recheckPending && !suspended) await RefreshAsync();
@@ -470,10 +474,12 @@ public partial class MainWindow : Window
         CancelCountdown("A CPU value was edited.");
         UpdateActions();
     }
-    private void Busy(bool value, string? message = null)
+    private void Busy(bool value, string? message = null, bool keepEditor = false)
     {
         busy = value;
-        EditPanel.IsEnabled = !busy && !suspended;
+        // Editing cancels the timer and vetoes a pending dispatch. Keep the
+        // editor focused while still serializing Apply, Reset and consent.
+        EditPanel.IsEnabled = (!busy || keepEditor) && !suspended;
         ExitButton.IsEnabled = !busy;
         if (message != null) Status.Text = message;
         UpdateActions();
@@ -533,15 +539,22 @@ public partial class MainWindow : Window
 
     private async void ResetClick(object sender, RoutedEventArgs e) => await ResetAsync();
 
+    private bool confirmingReset;
+
     internal async Task ResetAsync()
     {
-        if (Stopping || busy || suspended || checkingStartup || resetToken is not { } token ||
+        if (Stopping || busy || confirmingReset || suspended || checkingStartup || resetToken is not { } token ||
             capabilities is not { } caps) return;
         int generation = powerGeneration;
-        CancelCountdown("Reset was opened.");
-        if (!resetServices.Confirm(this)) return;
+        if (countdown != null) CancelCountdown("Reset was opened.");
+        // A modal dialog pumps dispatcher events. Skip ticks while it's open
+        // without reviving a schedule cancelled by a power change or exit.
+        confirmingReset = true;
+        try { if (!resetServices.Confirm(this)) return; }
+        finally { confirmingReset = false; }
         if (Stopping || busy || suspended || generation != powerGeneration || token != resetToken) return;
 
+        StopRepeating();
         Busy(true, "Clearing saved settings…");
         try
         {
@@ -562,6 +575,7 @@ public partial class MainWindow : Window
             VoltageWarning.Text = "";
             VoltageWarning.Visibility = Visibility.Collapsed;
             approval = null;
+            repeatStoppedReason = null;
             pausedReapply = null;
             choosingReapply = false;
             eligible = new(new());
@@ -617,8 +631,10 @@ public partial class MainWindow : Window
         if (busy || Stopping || suspended || (plan == null && !Confirm(request))) return false;
         if (Stopping || generation != powerGeneration || token.IsCancellationRequested) return false;
         if (!repeating) Notice(null);
-        Busy(true, repeating ? "Checking settings…" : "Applying…");
+        Busy(true, repeating ? null : "Applying…", keepEditor: repeating);
         IReadOnlyList<OperationResult>? results;
+        bool lostDesktop = false;
+        string? deferred = null;
         var driver = DriverStatus.Text;
         var route = capabilities?.Platform ?? (intel ? "Intel" : "AMD");
         var timestamp = DateTimeOffset.UtcNow;
@@ -627,27 +643,47 @@ public partial class MainWindow : Window
         {
             results = await RunExclusive(() =>
             {
-                bool Allowed() => !maintenanceRequested && generation == powerGeneration && !token.IsCancellationRequested &&
-                    (plan == null || signInServices!.DesktopReady());
+                bool Allowed()
+                {
+                    if (maintenanceRequested || generation != powerGeneration || token.IsCancellationRequested) return false;
+                    if (plan == null || signInServices!.DesktopReady()) return true;
+                    lostDesktop = true;
+                    return false;
+                }
                 if (plan != null)
                 {
-                    diagnostics = signInServices!.Diagnostics();
-                    var startupDriver = driverCheck();
+                    diagnostics = SignInServices.ReadSystemInfo(signInServices!.Diagnostics);
+                    var startupDriver = SignInServices.ReadSystemInfo(driverCheck);
                     driver = startupDriver.Describe();
-                    return ApplyAtSignIn(plan, diagnostics, startupDriver, Allowed, repeating);
+                    var outcome = ApplyAtSignIn(plan, diagnostics, startupDriver, Allowed, repeating);
+                    // A busy command is deferrable only if the protected journal
+                    // still holds this approval after completion, under the lock.
+                    if (repeating && outcome != null && journal.ApprovedFor(cpu) == plan &&
+                        outcome.FirstOrDefault(r => r.TransientBusy && r.Status is Outcome.Failed or Outcome.NotSent) is { } step)
+                        deferred = step.Message ?? step.Detail;
+                    return outcome;
                 }
                 if (signInServices != null) diagnostics = signInServices.Diagnostics();
                 journal.ManualBios = signInServices == null ? null : diagnostics.Bios;
                 return session.Execute(request, Allowed);
             });
         }
-        catch (Exception ex) { results = [new("CPU", Outcome.NotSent, ex.Message)]; }
-        if (results == null)
+        catch (Exception ex) when (repeating && ex is HardwareBusyException or SignInInfoUnavailableException)
         {
-            // Exact Intel readback. Nothing was dispatched or journalled.
+            deferred = ex.Message;
+            results = null;
+        }
+        catch (Exception ex) { results = [new("CPU", Outcome.NotSent, ex.Message)]; }
+        if (repeating && lostDesktop && results != null && SignInPlan.NothingSent(results)) deferred = DesktopUnavailable;
+        if (results == null || deferred != null)
+        {
+            // An exact Intel match or a safely deferred interval leaves the
+            // previous report, field badges and approval intact.
             Busy(false);
             if (recheckPending && !suspended) await RefreshAsync();
-            return !Stopping && generation == powerGeneration && !token.IsCancellationRequested;
+            if (Stopping || generation != powerGeneration || token.IsCancellationRequested) return false;
+            SetRepeatProgress(deferred);
+            return true;
         }
         previousRequest = null;
         report = new(timestamp, cpu, route, diagnostics, driver, request, results) { AtSignIn = plan != null };
@@ -663,7 +699,8 @@ public partial class MainWindow : Window
             catch (Exception) { warning = "Could not save this report. See Device details in Settings."; }
         }
         if (closed) return false;
-        if (plan != null) ReportSignIn(plan, results, repeating);
+        if (plan != null && !Stopping && (!token.IsCancellationRequested || !SignInPlan.NothingSent(results)))
+            ReportSignIn(plan, results, repeating);
         if (!SignInPlan.NothingSent(results)) choosingReapply = false;
         if (generation == powerGeneration)
         {
@@ -677,11 +714,11 @@ public partial class MainWindow : Window
         // Errors outside a field (such as saving the journal) must remain
         // visible even when there is no corresponding slider.
         var general = results.FirstOrDefault(r => FieldResult.IsGeneral(r) && r.Label == "Recovery");
-        if (general != null) Notice(general.Detail);
+        if (general != null && plan == null) Notice(general.Detail);
         if (warning != null) Notice(string.Join(" ", new[] { StartupNotice.Text, warning }
             .Where(s => !string.IsNullOrEmpty(s))));
         Busy(false);
-        await RefreshAsync(keepEdits: plan == null && SignInPlan.NothingSent(results));
+        await RefreshAsync(keepEdits: plan == null && SignInPlan.NothingSent(results), repeating: repeating);
         if (plan == null && !closed && !suspended && generation == powerGeneration)
             tray?.SetReapplyStatus(approval == null ? TrayReapplyStatus.Off : TrayReapplyStatus.Enabled);
         return plan != null && !Stopping && !suspended && generation == powerGeneration &&

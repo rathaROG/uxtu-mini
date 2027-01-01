@@ -7,6 +7,9 @@ namespace UxtuMini.Platform;
 
 internal sealed record ReapplyChoices(TuneRequest Targets, bool FromReadback = false, bool Inexact = false);
 
+// Missing evidence blocks this attempt. It is not evidence of a changed session.
+internal sealed class SignInInfoUnavailableException(string message) : InvalidOperationException(message);
+
 // Stored only in the machine journal. A saved form, a command-line argument
 // or a scheduled task on its own cannot authorize a CPU request.
 internal sealed record SignInPlan(Guid Revision, string Build, string Bios, TuneRequest Targets,
@@ -158,8 +161,10 @@ internal sealed record SignInPlan(Guid Revision, string Build, string Bios, Tune
     internal void CheckEnvironment(SessionJournal journal, CpuIdentity cpu, string bios, bool taskEnabled)
     {
         if (journal.ApprovedFor(cpu) != this) throw new InvalidOperationException("Sign-in settings changed.");
+        if (taskEnabled && (string.IsNullOrWhiteSpace(bios) || bios == "unknown"))
+            throw new SignInInfoUnavailableException("The BIOS version is unavailable.");
         string? reason = !taskEnabled ? "The Windows sign-in task is unavailable." :
-            Bios != bios || string.IsNullOrWhiteSpace(bios) || bios == "unknown" ? "The BIOS changed or is unavailable." : null;
+            Bios != bios ? "The BIOS version changed." : null;
         if (reason == null) return;
         journal.SetApproval(cpu, null);
         throw new InvalidOperationException(DisabledMessage + " " + reason);
@@ -172,6 +177,8 @@ internal sealed record SignInPlan(Guid Revision, string Build, string Bios, Tune
         journal.CheckShutdown(cpu, () => now);
         var plan = journal.ApprovedFor(cpu);
         if (plan == null) return null;
+        if (now == null && journal.CurrentBoot() == plan.Marker && plan.ApprovalProblem(journal, cpu) == null)
+            throw new SignInInfoUnavailableException("Windows startup history is unavailable.");
         string? reason = now == null ? "Windows startup history is unavailable." :
             now.Boot == plan.Boot && journal.CurrentBoot() != plan.Marker ? "The Windows boot marker changed." :
             now.Boot != plan.Boot && !now.Clean ? "Windows could not confirm a clean shutdown." :

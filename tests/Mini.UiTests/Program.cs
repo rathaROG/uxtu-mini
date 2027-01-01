@@ -83,6 +83,8 @@ internal static class Program
         IntelReopenCases.Run();
         ReapplyOptionsCases.Run();
         PeriodicReapplyCases.Run();
+        RepeatFocusCases.Run();
+        ReapplyNotificationCases.Run();
         checks += ReportDetailsCases.Run();
         checks += ResetJournalCases.Run();
         checks += ResetRestartCases.Run();
@@ -576,7 +578,7 @@ internal static class Program
         }
     }
 
-    private static void DrawElement(FrameworkElement surface, Brush fill, string name, int height, int width)
+    internal static void DrawElement(FrameworkElement surface, Brush fill, string name, int height, int width)
     {
         surface.Measure(new Size(width, height));
         surface.Arrange(new Rect(0,0,width,height));
