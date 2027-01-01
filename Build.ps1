@@ -15,6 +15,7 @@ Set-StrictMode -Version Latest
 $outputPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ArtifactsDirectory)
 $artifacts = [IO.Directory]::CreateDirectory($outputPath).FullName
 $version = ([xml](Get-Content -LiteralPath (Join-Path $PSScriptRoot 'Directory.Build.props') -Raw)).Project.PropertyGroup.Version
+$packageBase = "UXTU-Mini-$version-win-x64"
 function Invoke-MiniDotnet {
     & dotnet @args
     if ($LASTEXITCODE -ne 0) { throw "dotnet $args failed." }
@@ -58,7 +59,7 @@ function Test-MiniArchive([string] $zip, [bool] $bundled) {
 
 function New-MiniMsi([string] $packageRoot, [string] $stageRoot) {
     $project = Join-Path $PSScriptRoot 'packaging\Mini.Setup.wixproj'
-    $name = "UXTU-Mini-$version-win-x64.msi"
+    $name = "$packageBase.msi"
     $msi = Join-Path $stageRoot $name
     # Each publish has its own payload. Cached WiX outputs can otherwise refer
     # to a previous staging directory when only harvested files changed.
@@ -77,7 +78,7 @@ function New-MiniMsi([string] $packageRoot, [string] $stageRoot) {
 
 function New-MiniPackage([bool] $bundled) {
     $suffix = if ($bundled) { '-self-contained' } else { '' }
-    $base = "UXTU-Mini-$version-win-x64$suffix"
+    $base = "$packageBase$suffix"
     $leaf = 'stage-' + [guid]::NewGuid().ToString('N')
     $stage = New-Item -ItemType Directory -Path (Join-Path $artifacts $leaf)
     $folder = (New-Item -ItemType Directory -Path (Join-Path $stage.FullName 'package')).FullName
@@ -140,8 +141,10 @@ try {
         }
         if (!$InstallerOnly) { New-MiniPackage $false }
         New-MiniPackage $true
-        Get-ChildItem -LiteralPath $artifacts -File -Filter "UXTU-Mini-$version-win-x64*" |
-            Where-Object { $_.Extension -eq '.msi' -or (!$InstallerOnly -and $_.Extension -eq '.zip') } | Get-FileHash -Algorithm SHA256 |
+        # A previous build or a renamed backup can share the same filename prefix.
+        $packages = @("$packageBase.msi")
+        if (!$InstallerOnly) { $packages += "$packageBase.zip", "$packageBase-self-contained.zip" }
+        $packages | ForEach-Object { Get-FileHash -LiteralPath (Join-Path $artifacts $_) -Algorithm SHA256 } |
             ForEach-Object { "$($_.Hash)  $(Split-Path -Leaf $_.Path)" } |
             Set-Content -LiteralPath (Join-Path $artifacts "SHA256SUMS-$version.txt") -Encoding ASCII
     }

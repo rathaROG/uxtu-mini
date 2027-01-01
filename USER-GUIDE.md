@@ -9,10 +9,22 @@ UXTU Mini is a Windows x64 app for setting a CPU voltage offset and a maximum CP
 ## Install and start
 
 1. Use an administrator account on Windows 11 x64 or Windows 10 x64 build 17763 or later. Windows 10 support is experimental. Run `winver` to check your build.
-2. Run `UXTU-Mini-0.2.1-win-x64.msi`. The unsigned installer includes the .NET runtime and installs Mini in `%ProgramFiles%\UXTU Mini`. Only run a copy you trust.
+2. [Verify the installer](#verify-the-installer) and run `UXTU-Mini-0.2.1-win-x64.msi`. The unsigned installer includes the .NET runtime and installs Mini in `%ProgramFiles%\UXTU Mini`. Only run a copy you trust.
 3. Open **UXTU Mini** from Start and approve the elevation prompt. CPU tuning and sign-in startup require the installed copy.
 4. CPU tuning needs [PawnIO](https://pawnio.eu/). Mini shows **Open PawnIO homepage** and **Check again** on the main page if PawnIO is missing or installed but inactive. Install the driver separately if needed, then choose **Check again**. The notice disappears when Mini can open the driver. If access is denied or unavailable, Mini offers a recheck without the link.
 5. Exit other tuning tools before using CPU controls. Mini checks for conflicts with tools such as full UXTU, AMD Ryzen Master and the Intel XTU service. After resolving a conflict, choose **Settings → Check again**.
+
+### Verify the installer
+
+For a published build, get the Windows x64 MSI and the matching `SHA256SUMS-<version>.txt` from the same [GitHub release](https://github.com/rathaROG/uxtu-mini/releases). The source archives contain the project files. Use the MSI for setup.
+
+Open PowerShell in the download folder and run the following command, substituting your installer's filename if needed.
+
+```powershell
+Get-FileHash -LiteralPath '.\UXTU-Mini-0.2.1-win-x64.msi' -Algorithm SHA256
+```
+
+Compare the full hash with the line for that MSI. If the values differ, stop and check the download. A match confirms the file agrees with the checksum list. It does not establish who built the installer.
 
 ### Updating an existing installation
 

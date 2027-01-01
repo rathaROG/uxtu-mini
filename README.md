@@ -24,14 +24,14 @@
 
 ## Get started
 
-Run the **UXTU Mini x64 MSI** from an administrator account, then open **UXTU Mini** from Start. The unsigned installer includes the .NET runtime. Only run a copy you trust.
+Check [GitHub Releases](https://github.com/rathaROG/uxtu-mini/releases) for the **Windows x64 MSI**, or [build it from source](docs/build.md#build-packages-when-requested). The unsigned installer includes the .NET runtime. [Verify the download](USER-GUIDE.md#verify-the-installer), run the MSI from an administrator account, then open **UXTU Mini** from Start.
 
 - **Monitor a game.** Select the graph icon beside Settings and turn on **Enable overlay**. The [game overlay](#game-overlay) works even when CPU tuning is unavailable.
 - **Tune your CPU.** Close other tuning tools and install [PawnIO](https://pawnio.eu/) if needed. Choose **Check again** to refresh the available controls.
 
 Mini supports **Windows 11 x64**. Windows 10 x64 support is experimental and requires build 17763 or later.
 
-[Install or upgrade](USER-GUIDE.md#install-and-start) · [Build the MSI](docs/build.md#build-packages-when-requested)
+[Install or upgrade](USER-GUIDE.md#install-and-start) · [See what the overlay measures](USER-GUIDE.md#game-overlay)
 
 ## CPU controls
 

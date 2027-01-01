@@ -27,11 +27,11 @@
     <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable"/>
     <SetProperty Id="REINSTALLMODE" Before="CostInitialize" Value="amus" Sequence="both" Condition="NOT REMOVE AND NOT REINSTALLMODE"/>
     <EnsureTable Id="ListBox"/>
-    <Property Id="WINDOWSBUILD" Secure="yes">
-      <RegistrySearch Id="WindowsBuild" Root="HKLM" Key="SOFTWARE\Microsoft\Windows NT\CurrentVersion"
+    <Property Id="MINI_OS_BUILD" Secure="yes">
+      <RegistrySearch Id="MiniCurrentBuild" Root="HKLM" Key="SOFTWARE\Microsoft\Windows NT\CurrentVersion"
                       Name="CurrentBuildNumber" Bitness="always64" Type="raw" />
     </Property>
-    <Launch Condition="Installed OR (VersionNT64 AND 17763 &lt;= WINDOWSBUILD)"
+    <Launch Condition="Installed OR (VersionNT64 AND 17763 &lt;= MINI_OS_BUILD)"
             Message="UXTU Mini requires Windows 10 x64 build 17763 or later, or Windows 11 x64." />
     <!-- The elevated actions receive only literal commands. No command, path,
          profile or SID is assembled from an MSI property. -->

@@ -122,6 +122,7 @@ try {
             throw "Check the version or review links in $doc."
         }
     }
+    $secure = $properties['SecureCustomProperties'] -split ';'
     $onlyDetect = 0x002
     $minInclusive = 0x100
     $maxInclusive = 0x200
@@ -137,7 +138,6 @@ try {
             $_.Code -eq $line.Code -and $_.Action -eq $line.Block -and $_.Min -eq $line.Limit -and !$_.Max -and
             !([int]$_.Flags -band $minInclusive) -and ([int]$_.Flags -band $onlyDetect)
         })
-        $secure = $properties['SecureCustomProperties'] -split ';'
         if ($replace.Count -ne 1 -or $block.Count -ne 1 -or $secure -notcontains $line.Replace -or
             $secure -notcontains $line.Block) {
             throw "Expected replacement through $($line.Limit) and downgrade detection for $($line.Code)."
@@ -145,11 +145,23 @@ try {
     }
     $conditions = @(Read-MiniRows 'SELECT `Condition` FROM `LaunchCondition`' 'Expression' |
         ForEach-Object { $_.Expression })
+    # Check the case-sensitive property from the registry lookup through to the
+    # launch condition. Windows Installer also defines a property called WindowsBuild.
+    $buildSearch = @(Read-MiniRows 'SELECT `Property`, `Signature_` FROM `AppSearch`' 'Name','Id' |
+        Where-Object { $_.Name -ceq 'MINI_OS_BUILD' })
+    $buildKey = @(Read-MiniRows 'SELECT `Signature_`, `Root`, `Key`, `Name`, `Type` FROM `RegLocator`' 'Id','Root','Key','Name','Type' |
+        Where-Object { $_.Root -eq '2' -and $_.Key -eq 'SOFTWARE\Microsoft\Windows NT\CurrentVersion' -and
+            $_.Name -eq 'CurrentBuildNumber' -and $_.Type -eq '18' }) # HKLM, raw value in the 64-bit view
+    if ($buildSearch.Count -ne 1 -or $buildKey.Count -ne 1 -or $buildSearch[0].Id -cne $buildKey[0].Id -or
+        $secure -cnotcontains 'MINI_OS_BUILD' -or
+        $conditions -cnotcontains 'Installed OR (VersionNT64 AND 17763 <= MINI_OS_BUILD)') {
+        throw 'Expected a 64-bit Windows build check for 17763 or later with maintenance allowed.'
+    }
     if ($conditions -notcontains 'NOT WIX_DOWNGRADE_DETECTED' -or
         $conditions -notcontains 'NOT MINI_PRIVATE_NEWER' -or ($conditions -match 'EXISTINGMINI')) {
         throw 'The verified ZIP migration must be allowed and downgrades refused.'
     }
-    if ($properties['MINICLEAN'] -or ($properties['SecureCustomProperties'] -split ';') -notcontains 'MINICLEAN') {
+    if ($properties['MINICLEAN'] -or $secure -notcontains 'MINICLEAN') {
         throw 'Clean install requires explicit consent passed to the elevated sequence.'
     }
     $defaults = @{}

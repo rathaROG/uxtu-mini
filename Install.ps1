@@ -1,5 +1,5 @@
 #Requires -Version 5.1
-# Extract the complete personal build. Open 64-bit PowerShell as administrator
+# Extract the complete developer ZIP. Open 64-bit PowerShell as administrator
 # in the extracted folder and run .\Install.ps1. Keep Uninstall.ps1 for removal.
 # The package includes a maintenance helper for ZIP upgrades. Hashes check for
 # incomplete copies, so only use a package you built or trust.
@@ -27,7 +27,7 @@ if (-not $VerifyOnly) {
 $source = Join-Path $PSScriptRoot 'app'
 $manifest = Join-Path $PSScriptRoot 'app-files.json'
 if (-not (Test-Path -LiteralPath $manifest -PathType Leaf) -or -not (Test-Path -LiteralPath $source -PathType Container)) {
-    throw 'Run this script from the extracted personal build containing app-files.json and app\.'
+    throw 'Run this script from the extracted developer ZIP containing app-files.json and the app folder.'
 }
 
 function Assert-MiniRegularPath([string]$Path) {

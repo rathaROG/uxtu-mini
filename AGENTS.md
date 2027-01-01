@@ -1,6 +1,6 @@
 # Working on UXTU Mini
 
-UXTU Mini is a standalone Windows x64 WPF project for personal use. It has two independent CPU controls, voltage and maximum temperature, plus an optional game overlay. Keep the interface compact. Power profiles, fan controls, GPU tuning, per-ratio voltage curves and a general command-line tuner are outside the current scope.
+UXTU Mini is a standalone Windows x64 WPF project. It has two independent CPU controls, voltage and maximum temperature, plus an optional game overlay. Keep the interface compact. Power profiles, fan controls, GPU tuning, per-ratio voltage curves and a general command-line tuner are outside the current scope.
 
 ## Start a session
 
@@ -41,4 +41,4 @@ Restore can access package feeds. For a cached, disconnected build use the [offl
 - Keep sign-in startup, sign-in approval, starting in the tray and showing the overlay at launch independent. Enabling **Apply at sign-in** can enable Windows startup. Pausing it stops repeats and leaves startup enabled. Count down only on the visible, unlocked desktop. Hiding the reminder preserves the ten-second window to hold Shift.
 - Keep UI controls shared and aligned. Use dynamic theme brushes. The three-column reading groups and display sliders must fit the compact width. Preserve field names, enum values and serialized defaults when evolving preferences.
 - Ordinary upgrades preserve state. Clean install and standalone uninstall have distinct cleanup behavior. Neither removes PawnIO. Reset only clears Mini’s CPU state and requests a restart.
-- Keep [README.md](README.md) concise. Update [USER-GUIDE.md](USER-GUIDE.md) for user-visible changes and the corresponding source guide for implementation changes. Packages include the user guide as `README.md`. See the [version and packaging checklist](docs/build.md#maintain-upgrade-and-cleanup-behavior) when preparing a release.
+- Keep [README.md](README.md) concise. Update [USER-GUIDE.md](USER-GUIDE.md) for user-visible changes and the corresponding source guide for implementation changes. Packages include the user guide as `README.md`. See the [release checklist](docs/build.md#prepare-a-github-release) when preparing a release.
