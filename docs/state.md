@@ -21,7 +21,7 @@ Use the [user guide](../USER-GUIDE.md) for user steps and the [hardware guide](h
 
 ## Home and Settings
 
-[Home](../src/Mini.App/MainWindow.Home.cs) starts at 460 × 522 logical pixels. Split voltage, expanded sign-in choices and secondary pages can use a taller window. Manual resizing takes precedence. Home scrolls above a fixed footer. **Discard** is visible while edits are pending, including invalid edits. **Reset and restart…** lives under **Settings → CPU settings**.
+The [main window](../src/Mini.App/MainWindow.Home.cs) starts at its minimum size of 460 × 740 logical pixels. On a shorter display, the available work area limits the starting and minimum height. Switching pages, unlinking cache and expanding sign-in options preserve the current window size. Long pages scroll inside the window. Home keeps its footer visible. **Discard** is visible while edits are pending, including invalid edits. **Reset and restart…** lives under **Settings → CPU settings**.
 
 **Now** is a sensor reading. The [editor](../src/Mini.App/FieldView.xaml) shows **Current** or **Current limit** when the Intel readback differs from the entered value. Failure notes carry the target and available readback. A verified match needs only the badge. AMD notes distinguish last-sent targets from saved values whose current state is unknown.
 

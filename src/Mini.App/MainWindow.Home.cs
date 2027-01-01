@@ -49,43 +49,30 @@ public partial class MainWindow
         UnavailableNote.Visibility = ShowIf(!string.IsNullOrWhiteSpace(UnavailableNote.Text));
     }
 
-    // Keep the footer still while typing. Only page and section changes affect
-    // the preferred size. Once resized by hand the window uses its scrollbars.
-    private const double CompactHeight = 522;
-    private double automaticHeight = CompactHeight;
+    public const double DefaultHeight = 740;
 
-    private void RefreshWindowHeight(bool enteringScreen = false)
+    // Pages scroll within the user's window. Only display constraints can
+    // change its height when showing, restoring or moving between monitors.
+    private void FitWindowToScreen(bool moving = false)
     {
-        if (Stopping || WindowState != WindowState.Normal || Math.Abs(Height - automaticHeight) > 1) return;
-        bool expanded = ReapplyOptions.Visibility == Visibility.Visible;
-        double target = CompactHeight;
-        if (Detail.Visibility == Visibility.Visible) target = 652;
-        else if (controlsUnavailable && EditPanel.Visibility != Visibility.Visible &&
-                 ReapplyPanel.Visibility != Visibility.Visible) target = MinHeight;
-        else
-        {
-            if (expanded && (!intel || FieldDivider.Visibility == Visibility.Visible))
-                target = intel ? 652 : 690;
-            if (CachePanel.Visibility == Visibility.Visible) target += 100;
-        }
-        if (!enteringScreen && target == automaticHeight) return;
-
-        if (IsVisible && !simulated && MonitorBounds.TryGet(new WindowInteropHelper(this).Handle, out var screen))
-        {
-            var fit = FitToWorkArea(screen.Work, VisualTreeHelper.GetDpi(this).DpiScaleY, Top, target, MinHeight);
-            if ((enteringScreen || fit.Height > Height) && double.IsFinite(Top) && fit.Top != Top) Top = fit.Top;
-            target = fit.Height;
-        }
-        Height = automaticHeight = target;
+        if (simulated || Stopping || !IsVisible || WindowState != WindowState.Normal ||
+            !MonitorBounds.TryGet(new WindowInteropHelper(this).Handle, out var screen)) return;
+        var fit = FitToWorkArea(screen.Work, VisualTreeHelper.GetDpi(this).DpiScaleY, Top, Height);
+        if (moving && MinHeight == fit.Minimum && Height == fit.Height) return;
+        if (MinHeight != fit.Minimum) MinHeight = fit.Minimum;
+        if (Height != fit.Height) Height = fit.Height;
+        if (double.IsFinite(Top) && fit.Top != Top) Top = fit.Top;
     }
 
     // Work-area coordinates are physical pixels, including negative positions
     // on displays above the primary screen. Window dimensions are logical units.
-    internal static (double Top, double Height) FitToWorkArea(RectPx work, double scale, double top,
-        double desiredHeight, double minimum)
+    internal static (double Top, double Height, double Minimum) FitToWorkArea(RectPx work, double scale,
+        double top, double desiredHeight)
     {
         double start = work.Top / scale, end = work.Bottom / scale;
-        double height = Math.Min(desiredHeight, Math.Max(minimum, Math.Floor(end - start)));
-        return (Math.Clamp(top, start, Math.Max(start, end - height)), height);
+        double available = Math.Floor((work.Bottom - work.Top) / scale);
+        double minimum = Math.Min(DefaultHeight, available);
+        double height = Math.Clamp(desiredHeight, minimum, available);
+        return (Math.Clamp(top, start, Math.Max(start, end - height)), height, minimum);
     }
 }

@@ -61,8 +61,9 @@ internal static class SettingsDesignCases
             window.Navigate("Settings");
             foreach (int width in new[] { 460, 576 })
             {
-                Program.Draw(window, $"settings-summary-{width}", 652, width);
+                Program.Draw(window, $"settings-summary-{width}", width: width);
                 Check(window.DetailScroll.ScrollableWidth == 0 && window.DetailScroll.ScrollableHeight == 0 &&
+                    window.DeviceInfoFrame.Visibility == Visibility.Collapsed &&
                     window.DeviceInfo.Visibility == Visibility.Collapsed && window.ResetButton.IsEnabled &&
                     window.RequestSummary.Text == "Last request  ·  Voltage and temperature verified",
                     $"All folded Settings actions and the successful request fit at {width}");
@@ -74,11 +75,24 @@ internal static class SettingsDesignCases
                 window.DeviceInfo.Visibility == Visibility.Collapsed,
                 "Copy details includes the full report without expanding it or touching the system clipboard");
             Click(window.DetailsToggle);
-            Program.Draw(window, "settings-expanded-460", 980, 460);
+            var frame = window.DeviceInfoFrame;
+            foreach (var (theme, width) in new[] { ("Dark", 460), ("Light", 576) })
+            {
+                Theme.Apply(theme);
+                Program.Draw(window, $"settings-expanded-{width}", 980, width);
+                var inset = window.DeviceInfo.TranslatePoint(new Point(), frame);
+                Check(frame.Visibility == Visibility.Visible && frame.BorderThickness == new Thickness(1) &&
+                    frame.BorderBrush == window.FindResource("TrackBrush") && frame.Background == window.FindResource("InputBrush") &&
+                    inset.X >= 8 && inset.Y >= 6 && frame.ActualWidth - window.DeviceInfo.ActualWidth - inset.X >= 8 &&
+                    frame.ActualHeight - window.DeviceInfo.ActualHeight - inset.Y >= 6 && window.DetailScroll.ScrollableWidth == 0,
+                    $"Expanded device details have a complete, padded border at {width} in {theme}");
+            }
+            Theme.Apply("Dark");
             Check(window.DeviceInfo.Visibility == Visibility.Visible && window.DeviceInfo.IsReadOnly &&
                 window.DeviceInfo.ActualHeight > 100 && AutomationProperties.GetName(window.DetailsToggle) == "Hide details",
                 "Show details exposes the full selectable report");
             Click(window.DetailsToggle);
+            Check(frame.Visibility == Visibility.Collapsed, "Hide details leaves no empty border");
             clipboardBusy = true;
             Click(window.CopyDetailsButton);
             Program.Draw(window, "settings-copy-busy-460", 980, 460);
@@ -86,7 +100,8 @@ internal static class SettingsDesignCases
                 window.CopyFeedback.TranslatePoint(new Point(), window.DetailsToggle).X >= window.DetailsToggle.ActualWidth &&
                 window.CopyFeedback.TranslatePoint(new Point(window.CopyFeedback.ActualWidth, 0), window.CopyDetailsButton).X <= 0,
                 "The manual copy shortcut fits between both actions at minimum width");
-            Check(window.DeviceInfo.Visibility == Visibility.Visible && window.DeviceInfo.SelectedText == copied &&
+            Check(frame.Visibility == Visibility.Visible && window.DeviceInfo.Visibility == Visibility.Visible &&
+                window.DeviceInfo.SelectedText == copied &&
                 window.CopyFeedback.Text.Contains("Ctrl+C") && reads == 2 && adapter.Count == 1,
                 "A busy clipboard offers a manual copy without rechecking the device or reapplying");
             Click(window.DetailsToggle);

@@ -2,7 +2,8 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:UxtuMini"
-        Title="UXTU Mini" Width="460" Height="522" MinWidth="460" MinHeight="370"
+        Title="UXTU Mini" Width="460" MinWidth="460"
+        Height="{x:Static local:MainWindow.DefaultHeight}" MinHeight="{x:Static local:MainWindow.DefaultHeight}"
         WindowStyle="None" ResizeMode="CanResize" WindowStartupLocation="CenterScreen"
         UseLayoutRounding="True" TextOptions.TextFormattingMode="Display"
         FontSize="14" FontFamily="Segoe UI" Foreground="{DynamicResource ForegroundBrush}"
@@ -277,9 +278,13 @@
                   <TextBlock x:Name="CopyFeedback" Style="{StaticResource Soft}" VerticalAlignment="Center"
                              HorizontalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
                 </DockPanel>
-                <TextBox x:Name="DeviceInfo" Visibility="Collapsed" IsReadOnly="True" TextWrapping="Wrap" BorderThickness="0" Background="Transparent"
-                         Foreground="{DynamicResource SecondaryBrush}" FontSize="13" TextBlock.LineHeight="20"
-                         Margin="-2,5,-2,0" Padding="0" AutomationProperties.Name="Device details"/>
+                <Border x:Name="DeviceInfoFrame" Visibility="{Binding Visibility, ElementName=DeviceInfo}"
+                        Margin="0,6,0,2" Padding="10,8" CornerRadius="7" BorderThickness="1"
+                        BorderBrush="{DynamicResource TrackBrush}" Background="{DynamicResource InputBrush}">
+                  <TextBox x:Name="DeviceInfo" Visibility="Collapsed" IsReadOnly="True" TextWrapping="Wrap"
+                           BorderThickness="0" Background="Transparent" Padding="0" AutomationProperties.Name="Device details"
+                           Foreground="{DynamicResource SecondaryBrush}" FontSize="13" TextBlock.LineHeight="20"/>
+                </Border>
               </StackPanel>
             </Border>
             <Border Style="{StaticResource Panel}" Margin="0,12,0,0" Padding="19,12">

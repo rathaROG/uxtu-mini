@@ -199,6 +199,8 @@ The overlay follows the active window’s monitor. When the window covers the en
 
 Press **Esc** to return to the main page from Settings or Game overlay. When recording a shortcut, the first **Esc** cancels recording.
 
+Drag a window edge to resize Mini. Home, Game overlay and Settings keep the same height as you switch between them. Scroll within a page to see more controls.
+
 **Theme** defaults to **System**, with **Light** and **Dark** overrides. **Accent color** offers Mint Aura (default), Ice Cool and Frost Nova. The overlay uses the selected accent for FPS and graphs.
 
 **Start in tray at sign-in** keeps the main window hidden on a startup launch. Open Mini from the tray or Start. Closing the window defaults to **Minimize to tray**. To quit, use **Exit Mini** in Settings, the tray menu, or choose **Exit** under **When I close the window**.

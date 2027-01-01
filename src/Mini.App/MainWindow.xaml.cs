@@ -93,14 +93,16 @@ public partial class MainWindow : Window
         {
             MaxButton.Content = WindowState == WindowState.Maximized ? "\uE923" : "\uE922";
             if (WindowState == WindowState.Minimized && TrayAvailable) Hide();
-            if (WindowState == WindowState.Normal && IsVisible) RefreshWindowHeight(enteringScreen: true);
+            FitWindowToScreen();
             overlay.SetMainVisible(IsVisible && WindowState != WindowState.Minimized);
         };
         IsVisibleChanged += (_, _) =>
         {
-            if (IsVisible) RefreshWindowHeight(enteringScreen: true);
+            FitWindowToScreen();
             overlay.SetMainVisible(IsVisible && WindowState != WindowState.Minimized);
         };
+        LocationChanged += (_, _) => FitWindowToScreen(moving: true);
+        DpiChanged += (_, _) => FitWindowToScreen();
         Closing += HandleClose;
         Closed += (_, _) =>
         {
@@ -807,7 +809,6 @@ public partial class MainWindow : Window
         ExitButton.Visibility = SettingsPane.Visibility = ShowIf(page == "Settings");
         OverlayMaster.Visibility = EditorHost.Visibility = ShowIf(page == "Game overlay");
         Detail.Visibility = ShowIf(page != null);
-        RefreshWindowHeight();
         Gear.SetResourceReference(ForegroundProperty, page == "Settings" ? "AccentBrush" : "SecondaryBrush");
         DisplayOverlay();
         DetailScroll.ScrollToHome();

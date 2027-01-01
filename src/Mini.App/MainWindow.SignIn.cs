@@ -180,7 +180,6 @@ public partial class MainWindow
     {
         ReapplyStatus.Text = message;
         ReapplyStatus.Visibility = ReapplyPanel.Visibility = Visibility.Visible;
-        RefreshWindowHeight();
     }
 
     private void ShowReapply()
@@ -242,7 +241,6 @@ public partial class MainWindow
             string.Join(" ", new[] { ReapplySummary.Text, ReapplyHelp.Text }.Where(text => text.Length > 0)));
         ReapplyStatus.Visibility = Visibility.Collapsed;
         SignIn.IsEnabled = unlocked && pendingReapplyChange == null && (simulated || schedulerAvailable);
-        RefreshWindowHeight();
     }
 
     private bool schedulerAvailable;

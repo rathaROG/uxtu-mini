@@ -195,8 +195,10 @@ internal static class Program
             Check(w.VersionBadge.IsVisible && w.BuildLabel.Text == OperationReport.Version && !w.ExitButton.IsVisible &&
                 !w.OverlayMaster.IsVisible, "Home shows the version number without detail-page actions");
             Check(probes == 1 && adapter.Count == 0, "Probe once without applying");
+            double homeHeight = w.ActualHeight;
             Click(w.OverlayButton);
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            Check(w.ActualHeight == homeHeight, "Opening Game overlay keeps the measured Home height");
             var editor = (OverlayEditor)w.EditorHost.Content;
             Check(w.OverlayMaster.IsVisible && w.OverlayMaster.IsChecked == overlayEnabled &&
                 w.EditorHost.IsEnabled == overlayEnabled && editor.OverlaySwitch.IsVisible &&
@@ -375,8 +377,8 @@ internal static class Program
             Check(!exited && !w.IsVisible && !IsWindowVisible(handle), "Default close returns to tray");
             w.Open();
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
-            Check(IsWindowVisible(handle) && shown == 2 && probes == 1 && adapter.Count == 0,
-                "Tray reopen reuses populated window without applying or probing again");
+            Check(IsWindowVisible(handle) && shown == 2 && probes == 1 && adapter.Count == 0 && w.ActualHeight == homeHeight,
+                "Tray reopen keeps the window size and reuses the populated window without applying or probing again");
             if (delayExplorer)
             {
                 w.Close();
@@ -392,6 +394,7 @@ internal static class Program
             {
                 Click(w.Gear);
                 await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                Check(w.ActualHeight == homeHeight, "Opening Settings keeps the measured Home height");
                 Check(w.VersionBadge.IsVisible && w.ExitButton.IsVisible && !w.OverlayMaster.IsVisible && w.DeviceDetails.IsVisible &&
                     w.DeviceSummary.IsVisible && !w.DeviceInfo.IsVisible && w.DetailsToggle.IsVisible &&
                     w.RetryCheck.IsVisible, "Settings exposes the device summary and Exit while keeping diagnostics folded");
@@ -865,15 +868,15 @@ internal static class Program
     {
         Theme.Apply("Dark");
         var desktop = new RectPx { Top = 0, Bottom = 1020 };
-        Check(MainWindow.FitToWorkArea(desktop, 1.25, 230, 652, 370) == (164, 652) &&
-            MainWindow.FitToWorkArea(desktop, 1.25, 100, 652, 370) == (100, 652),
-            "Expanding only shifts the window if necessary to clear the taskbar");
+        Check(MainWindow.FitToWorkArea(desktop, 1.25, 230, 740) == (76, 740, 740) &&
+            MainWindow.FitToWorkArea(desktop, 1.25, 20, 790) == (20, 790, 740),
+            "The default and user-resized heights fit above the taskbar at 125 percent scaling");
         var upper = new RectPx { Top = -1080, Bottom = -60 };
-        Check(MainWindow.FitToWorkArea(upper, 1.5, -525, 752, 370) == (-720, 680) &&
-            MainWindow.FitToWorkArea(upper, 1.5, -800, 522, 370) == (-720, 522),
-            "A scaled display above the primary keeps the title bar and footer reachable");
-        Check(MainWindow.FitToWorkArea(new RectPx { Top = 0, Bottom = 600 }, 2, 20, 522, 370) == (0, 370),
-            "The minimum height takes precedence on exceptionally short work areas");
+        Check(MainWindow.FitToWorkArea(upper, 1.5, -525, 790) == (-720, 680, 680) &&
+            MainWindow.FitToWorkArea(desktop, 1.25, -720, 680) == (0, 740, 740),
+            "Short scaled displays reduce the minimum and taller displays restore it");
+        Check(MainWindow.FitToWorkArea(new RectPx { Top = 0, Bottom = 600 }, 2, 20, 740) == (0, 300, 300),
+            "Even an exceptionally short work area keeps both window edges reachable");
         var cpu = new CpuIdentity("GenuineIntel", 6, 94, 3, "Intel Core i7-6700HQ");
         var adapter = new IntelStub();
         var w = new MainWindow(new Preferences { Theme = "Dark" }, false, cpu, adapter);
@@ -881,7 +884,7 @@ internal static class Program
         {
             w.RefreshAsync().GetAwaiter().GetResult();
             Draw(w, "home-ready-compact", width: 460);
-            Check(w.Width == 460 && w.Height == 522 && w.Home.ScrollableHeight == 0 &&
+            Check(w.Width == 460 && w.Height == 740 && w.MinHeight == 740 && w.Home.ScrollableHeight == 0 &&
                 w.Footer.Visibility == Visibility.Visible && w.DiscardButton.Visibility == Visibility.Collapsed &&
                 w.FieldDivider.Visibility == Visibility.Visible, "Linked Intel opens compactly with only Apply in the footer");
             Check(w.SensorLabel.Text == "Now" && w.Temperature.Text == "62 °C" &&
@@ -909,19 +912,31 @@ internal static class Program
                 ShowsBadge(w.ThermalRow, "Verified") && adapter.Count == 1, "Discard restores the applied limit locally");
             w.VoltageRow.LinkSwitch.IsChecked = false;
             Draw(w, "home-split-compact", width: 460);
-            Check(w.Height > 522 && w.Home.ScrollableHeight == 0 && w.CachePanel.Visibility == Visibility.Visible,
-                "Unlinking makes room for Cache");
+            Check(w.Height == 740 && w.Home.ScrollableHeight == 0 && w.CachePanel.Visibility == Visibility.Visible,
+                "Unlinking shows Cache without growing the window");
             w.VoltageRow.LinkSwitch.IsChecked = true;
-            Check(w.Height == 522, "Relinking recovers the compact size");
-            w.Navigate("Settings");
-            Check(w.Height > 522 && w.Footer.Visibility == Visibility.Collapsed, "Settings uses the full height");
-            w.Height = 485;
-            w.Navigate(null);
-            w.VoltageRow.LinkSwitch.IsChecked = false;
-            w.Navigate("Game overlay");
-            w.Navigate(null);
-            Check(w.Height == 485 && w.Footer.Visibility == Visibility.Visible && adapter.Count == 1,
-                "Switching pages or splitting leaves a user-sized window alone");
+            Check(w.Height == 740, "Relinking keeps the same height");
+            foreach (int height in new[] { 740, 845 })
+            {
+                if (height != 740) w.Height = height;
+                w.Navigate("Game overlay");
+                Draw(w, $"overlay-window-{height}", width: 460);
+                Check(w.Height == height && w.DetailScroll.ScrollableHeight > 0 && w.DetailScroll.ScrollableWidth == 0,
+                    $"The overlay editor scrolls inside the {height} pixel window");
+                w.Navigate("Settings");
+                Click(w.DetailsToggle);
+                Draw(w, $"settings-window-{height}", width: 460);
+                Check(w.Height == height && w.Footer.Visibility == Visibility.Collapsed &&
+                    w.DeviceInfoFrame.Visibility == Visibility.Visible && w.DetailScroll.ScrollableWidth == 0 &&
+                    (height > 740 || w.DetailScroll.ScrollableHeight > 0),
+                    $"Settings and device details preserve the {height} pixel window");
+                Click(w.DetailsToggle);
+                w.Navigate(null);
+                w.VoltageRow.LinkSwitch.IsChecked = false;
+                Check(w.Height == height && w.Footer.Visibility == Visibility.Visible && adapter.Count == 1,
+                    $"Returning Home and splitting preserves the {height} pixel window");
+                w.VoltageRow.LinkSwitch.IsChecked = true;
+            }
         }
         finally { w.Close(); }
 
@@ -978,8 +993,8 @@ internal static class Program
             Check(window.EditorHost.Visibility == Visibility.Visible && window.OverlayMaster.IsChecked == false,
                 "Monitoring only opens the overlay editor without enabling it");
             window.Navigate(null);
-            Check(window.Footer.Visibility == Visibility.Collapsed && window.Height == window.MinHeight,
-                "Returning from the overlay restores compact driver recovery");
+            Check(window.Footer.Visibility == Visibility.Collapsed && window.Height == 740,
+                "Driver recovery keeps the same height after returning from the overlay");
         }
         finally { window.Close(); Theme.Apply("Dark"); }
     }
@@ -1828,7 +1843,7 @@ internal static class Program
         Set(w.ReapplyTemperature, true);
         Draw(w, "lunar-lake-signin");
         Draw(w, "lunar-lake-signin-compact", width: 460);
-        Check(w.Height == 522 && w.Home.ScrollableHeight == 0 && w.ReapplyVoltage.Visibility == Visibility.Collapsed,
+        Check(w.Height == 740 && w.Home.ScrollableHeight == 0 && w.ReapplyVoltage.Visibility == Visibility.Collapsed,
             "Temperature-only Home fits the expanded sign-in options at the default size");
         Check(journal.ApprovedFor(cpu)?.Targets == new TuneRequest(80) && writes.Count == 1,
             "Temperature opt-in does not send anything");
