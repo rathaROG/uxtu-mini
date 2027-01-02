@@ -55,7 +55,7 @@ public sealed record OverlayOptions
             ContentsShortcut = valid ? ContentsShortcut : "Ctrl+Shift+F10",
             RefreshMs = Math.Clamp(RefreshMs, 100, 5000),
             MaxWidthPercent = Math.Clamp(MaxWidthPercent, 10, 100),
-            EdgeMarginPx = Math.Clamp(EdgeMarginPx, 5, 500),
+            EdgeMarginPx = Math.Clamp(EdgeMarginPx, -100, 500),
             ScalePercent = Math.Clamp(ScalePercent, 50, 200),
             OpacityPercent = Math.Clamp(OpacityPercent, 25, 100),
             Position = Enum.IsDefined(Position) ? Position : Corner.TopLeft,

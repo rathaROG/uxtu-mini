@@ -392,7 +392,7 @@ internal sealed class OverlayHud : Window
             VisualTreeHelper.GetDpi(this));
 
         if (!GetWindowRect(_handle, out var window)) return;
-        var (x, y) = Coordinates(_options.Position, area.Left, area.Top, area.Right, area.Bottom,
+        var (x, y) = Coordinates(_options.Position, area, info.Monitor,
             window.Right - window.Left, window.Bottom - window.Top, _options.EdgeMarginPx);
         GetWindowRect(foreground, out var game);
         bool move = x != window.Left || y != window.Top;
@@ -429,21 +429,25 @@ internal sealed class OverlayHud : Window
 
     // Both rectangles come from Win32 in physical pixels, including negative
     // origins on secondary displays. Recalculate using the current HUD size.
-    internal static (int X, int Y) Coordinates(Corner position, int left, int top, int right, int bottom,
+    internal static (int X, int Y) Coordinates(Corner position, RectPx area, RectPx monitor,
         int width, int height, int edgeMarginPx)
     {
-        int spareX = Math.Max(0, right - left - width);
-        int spareY = Math.Max(0, bottom - top - height);
+        int spareX = Math.Max(0, area.Right - area.Left - width);
+        int spareY = Math.Max(0, area.Bottom - area.Top - height);
         int side = Math.Min(SideInsetPx, spareX);
-        int edge = Math.Clamp(edgeMarginPx, 0, spareY);
+        bool bottom = position is Corner.BottomLeft or Corner.BottomCenter or Corner.BottomRight;
+        // Negative margins can overlap a taskbar on this edge only. In
+        // fullscreen the placement area already reaches the monitor edge.
+        int overlap = bottom ? monitor.Bottom - area.Bottom : area.Top - monitor.Top;
+        int edge = Math.Clamp(edgeMarginPx, -Math.Max(0, overlap), spareY);
         int x = position switch
         {
             Corner.TopCenter or Corner.BottomCenter => spareX / 2,
             Corner.TopRight or Corner.BottomRight => spareX - side,
             _ => side
         };
-        int y = position is Corner.BottomLeft or Corner.BottomCenter or Corner.BottomRight ? spareY - edge : edge;
-        return (left + x, top + y);
+        int y = bottom ? spareY - edge : edge;
+        return (area.Left + x, area.Top + y);
     }
 
     private sealed class Graph

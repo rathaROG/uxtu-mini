@@ -20,8 +20,19 @@ internal static class OverlayHudCases
         var monitor = new RectPx { Right = 1920, Bottom = 1080 };
         var work = new RectPx { Right = 1920, Bottom = 1032 };
         var full = OverlayHud.PlacementArea(monitor, work, monitor);
-        Check(OverlayHud.Coordinates(Corner.BottomCenter, full.Left, full.Top, full.Right, full.Bottom, 700, 52, 16)
+        Check(OverlayHud.Coordinates(Corner.BottomCenter, full, monitor, 700, 52, 16)
             == (610, 1012), "A fullscreen client leaves 16 pixels below the overlay, even with a 48px taskbar");
+        var desktop = OverlayHud.PlacementArea(monitor, work, default);
+        foreach (var (margin, y) in new[] { (16, 964), (0, 980), (-20, 1000), (-48, 1028), (-50, 1028), (-100, 1028) })
+            Check(OverlayHud.Coordinates(Corner.BottomCenter, desktop, monitor, 700, 52, margin) == (610, y),
+                $"A {margin} px margin uses only the available 48 px below the work area");
+        Check(OverlayHud.Coordinates(Corner.BottomCenter, full, monitor, 700, 52, -100) == (610, 1028),
+            "A negative margin stays flush with the screen in fullscreen");
+        Check(OverlayHud.Coordinates(Corner.BottomLeft, desktop, monitor, 400, 40, -44) == (16, 1036),
+            "A 40 px HUD can sit inside a 48 px taskbar with 4 px above and below");
+        var tallBar = work with { Bottom = 960 };
+        Check(OverlayHud.Coordinates(Corner.BottomCenter, tallBar, monitor, 700, 52, -100) == (610, 1008),
+            "A 120 px taskbar allows the full 100 px overlap");
         foreach (var client in new[] { default(RectPx), work, new RectPx { Top = 1, Right = 1920, Bottom = 1080 },
                      new RectPx { Left = 1, Right = 1921, Bottom = 1080 } })
             Check(OverlayHud.PlacementArea(monitor, work, client).Equals(work),
@@ -32,6 +43,12 @@ internal static class OverlayHudCases
             .Equals(secondary), "Covering the whole secondary monitor ignores a side taskbar");
         Check(OverlayHud.PlacementArea(secondary, sideBar, sideBar).Equals(sideBar),
             "Moving back into a window restores the side taskbar inset");
+        Check(OverlayHud.Coordinates(Corner.BottomLeft, sideBar, secondary, 700, 52, -100) == (-1856, -52),
+            "A side taskbar retains its horizontal inset with a negative vertical margin");
+        var topBar = secondary with { Top = -1020 };
+        Check(OverlayHud.Coordinates(Corner.TopRight, topBar, secondary, 700, 52, -50) == (-716, -1070) &&
+            OverlayHud.Coordinates(Corner.TopRight, topBar, secondary, 700, 52, -100) == (-716, -1080),
+            "A top taskbar permits overlap up to the secondary monitor's top edge");
 
         var hud = new OverlayHud("Intel Core Ultra 7 258V");
         var view = (Viewbox)hud.Content;

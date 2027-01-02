@@ -192,13 +192,15 @@ If frame capture fails, open **Game overlay** to read the warning. It stays visi
 
 ### Display
 
-The overlay follows the active window’s monitor. When the window covers the entire monitor, Mini measures margins from the screen edges. On the desktop, Mini leaves room for the taskbar. **Reset display and position** restores the defaults below and keeps your readings, GPU choice and shortcuts.
+The overlay follows the active window’s monitor. Mini measures margins from the desktop work area or, for a full-screen window, the screen edges. **Reset display and position** restores the defaults below and keeps your readings, GPU choice and shortcuts.
+
+To place the overlay on a visible bottom taskbar, choose a bottom position and set **Edge margin** below zero. For example, **−44 px** centers a 40 px overlay on a 48 px taskbar. Adjust **Scale** to fit the readings and choose a spot clear of your taskbar icons. Clicks pass through the overlay.
 
 | Control | Default | Effect |
 | --- | --- | --- |
 | Position | Top left | Choose left, center or right along the top or bottom edge. |
 | Max width | 50% | 10–100% of the display width. Mini reserves space for changing numbers, groups readings by device and wraps them onto centered rows. A device label repeats if its readings need more than one row. |
-| Edge margin | 16 px | 5–500 physical pixels from the selected top or bottom edge. Mini reduces the gap if necessary to stay on screen. |
+| Edge margin | 16 px | −100 to 500 physical pixels from the selected top or bottom edge. Zero sits flush with that edge. Negative values extend into the taskbar area and stop at the screen edge. |
 | Scale | 100% | 50–200% of the normal content size. |
 | Background | 70% | 25–100% background opacity. Text and graphs stay fully opaque. Upgrades keep your saved percentage. Windows high contrast keeps the entire overlay opaque. |
 | Refresh | 500 ms | 100–5,000 ms between display updates. Hardware sensors normally refresh about once a second. |

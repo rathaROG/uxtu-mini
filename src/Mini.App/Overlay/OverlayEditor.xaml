@@ -152,8 +152,8 @@
                         ToolTip="Readings wrap at this percentage of the display width."
                         AutomationProperties.Name="Maximum overlay width in percent of the display" ValueChanged="Adjust"/>
                     <Slider x:Name="EdgeMargin" Grid.Column="1" Grid.Row="1" Style="{DynamicResource TuningSlider}"
-                        Minimum="5" Maximum="500" SmallChange="1" LargeChange="10"
-                        ToolTip="Distance from the top or bottom edge, based on the selected position."
+                        Minimum="-100" Maximum="500" SmallChange="1" LargeChange="10"
+                        ToolTip="Gap from the top or bottom edge. Negative values move the overlay into the taskbar area."
                         AutomationProperties.Name="Vertical edge margin in pixels" ValueChanged="Adjust"/>
                     <Slider x:Name="Scale" Grid.Column="1" Grid.Row="2" Style="{DynamicResource TuningSlider}" Minimum="50" Maximum="200"
                         AutomationProperties.Name="Scale in percent" ValueChanged="Adjust"/>

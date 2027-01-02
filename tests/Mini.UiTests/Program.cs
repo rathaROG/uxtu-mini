@@ -335,7 +335,7 @@ internal static class Program
                     System.Windows.Automation.AutomationProperties.GetName(editor.Alpha) == "Background opacity in percent",
                     "Bottom center and the default background opacity appear in the editor");
                 Check(editor.WidthLimit is { Minimum: 10, Maximum: 100, Value: 50, SmallChange: 1 } &&
-                    editor.EdgeMargin is { Minimum: 5, Maximum: 500, Value: 16, SmallChange: 1 },
+                    editor.EdgeMargin is { Minimum: -100, Maximum: 500, Value: 16, SmallChange: 1 },
                     "Display sliders use the full width and edge margin ranges with fine adjustment");
                 var beforeSize = prefs.Overlay;
                 editor.WidthLimit.Value = 70;
@@ -343,6 +343,9 @@ internal static class Program
                 editor.EdgeMargin.Value = 48;
                 Check(prefs.Overlay == (beforeSize with { MaxWidthPercent = 70, EdgeMarginPx = 48 }),
                     "Changing edge margin preserves the width and all other settings");
+                editor.EdgeMargin.Value = -100;
+                Check(prefs.Overlay == (beforeSize with { MaxWidthPercent = 70, EdgeMarginPx = -100 }),
+                    "The display slider allows a 100 px overlap without changing the saved position");
                 foreach (int width in new[] { 460, 576 })
                 {
                     w.Width = width;
@@ -366,7 +369,7 @@ internal static class Program
                     editor.Enable.IsChecked == false, "Disabling the master changes only the overlay enabled preference");
                 Set(w.OverlayMaster, true);
                 Check(prefs.Overlay == savedOverlay && editor.OverlaySwitch.IsChecked == true &&
-                    editor.WidthLimit is { Value: 70, IsEnabled: true } && editor.EdgeMargin is { Value: 48, IsEnabled: true } &&
+                    editor.WidthLimit is { Value: 70, IsEnabled: true } && editor.EdgeMargin is { Value: -100, IsEnabled: true } &&
                     editor.Alpha.Value == 78 && editor.Enable.IsChecked == false,
                     "Re-enabling restores display options and keeps shortcuts off");
                 Click(editor.ResetDisplayButton);
@@ -746,8 +749,10 @@ internal static class Program
             Check(Preferences.ReadFrom(file).Overlay is { MaxWidthPercent: 10, EdgeMarginPx: 500 },
                 "Clamp narrow widths and large margins independently");
             File.WriteAllText(file, """{"Overlay":{"MaxWidthPercent":101,"EdgeMarginPx":0}}""");
-            Check(Preferences.ReadFrom(file).Overlay is { MaxWidthPercent: 100, EdgeMarginPx: 5 },
-                "Clamp wide widths and small margins independently");
+            Check(Preferences.ReadFrom(file).Overlay is { MaxWidthPercent: 100, EdgeMarginPx: 0 },
+                "Clamp wide widths while preserving a zero edge margin");
+            File.WriteAllText(file, """{"Overlay":{"EdgeMarginPx":-101}}""");
+            Check(Preferences.ReadFrom(file).Overlay.EdgeMarginPx == -100, "Clamp an excessive taskbar overlap");
             Check(Preferences.ReadFrom(file).ColorVibe == "Mint Aura", "Original colors on upgrade");
             File.WriteAllText(file, """{"Theme":"Dark","ColorVibe":"unknown"}""");
             Check(Preferences.ReadFrom(file) is { Theme: "Dark", ColorVibe: "Mint Aura" }, "Unknown palette fallback");
@@ -775,6 +780,9 @@ internal static class Program
             AtomicFile.Write(file, new Preferences { Overlay = names });
             Check(Preferences.ReadFrom(file).Overlay == names,
                 "Names, GPU source, display sliders, shortcuts and startup choices survive a restart with the overlay off");
+            var overlap = names with { Position = Corner.BottomCenter, EdgeMarginPx = -50 };
+            AtomicFile.Write(file, new Preferences { Overlay = overlap });
+            Check(Preferences.ReadFrom(file).Overlay == overlap, "Negative edge margins survive a restart");
             File.WriteAllText(file, """{"Theme":"bogus","CloseMode":"bad","AutoApply":true,"Overlay":{"RefreshMs":-30}}""");
             Check(Preferences.ReadFrom(file) is { Theme:"System", CloseMode:"Tray", Overlay.RefreshMs:100 }, "Normalize preferences");
             var one = Guid.NewGuid().ToString("N");
@@ -2404,10 +2412,13 @@ internal static class Program
 
     private static void Hud()
     {
-        Check(OverlayHud.Coordinates(Corner.TopCenter, 0, 0, 1920, 1040, 350, 52, 16) == (785, 16), "Center HUD");
-        Check(OverlayHud.Coordinates(Corner.TopCenter, 0, 0, 1920, 1040, 740, 52, 16) == (590, 16), "Recenter wider HUD");
-        Check(OverlayHud.Coordinates(Corner.TopCenter, -2560, -1440, 0, 0, 400, 80, 16) == (-1480, -1424), "Negative monitor origin");
-        Check(OverlayHud.Coordinates(Corner.BottomRight, 0, 0, 1920, 1040, 350, 52, 16) == (1554, 972), "Existing corner");
+        var monitor = new RectPx { Right = 1920, Bottom = 1080 };
+        var work = new RectPx { Right = 1920, Bottom = 1040 };
+        var secondary = new RectPx { Left = -2560, Top = -1440 };
+        Check(OverlayHud.Coordinates(Corner.TopCenter, work, monitor, 350, 52, 16) == (785, 16), "Center HUD");
+        Check(OverlayHud.Coordinates(Corner.TopCenter, work, monitor, 740, 52, 16) == (590, 16), "Recenter wider HUD");
+        Check(OverlayHud.Coordinates(Corner.TopCenter, secondary, secondary, 400, 80, 16) == (-1480, -1424), "Negative monitor origin");
+        Check(OverlayHud.Coordinates(Corner.BottomRight, work, monitor, 350, 52, 16) == (1554, 972), "Existing corner");
         var hud = new OverlayHud("Intel Core i7-8750H");
         var bar = (Border)((Viewbox)hud.Content).Child;
         hud.Update(new OverlayOptions(), SensorData.Demo, new FrameSample(144, 6.94, 122, 91), "DXGI");
@@ -2444,18 +2455,23 @@ internal static class Program
 
     private static void HudLayout()
     {
+        var monitor = new RectPx { Left = -1920, Top = -1080 };
+        var work = monitor with { Bottom = -40 };
+        var small = new RectPx { Right = 1024, Bottom = 600 };
         foreach (var corner in Enum.GetValues<Corner>())
         {
             bool bottom = corner is Corner.BottomLeft or Corner.BottomCenter or Corner.BottomRight;
             int expectedX = corner is Corner.TopCenter or Corner.BottomCenter ? -1160 :
                 corner is Corner.TopRight or Corner.BottomRight ? -416 : -1904;
-            foreach (int margin in new[] { 5, 16, 48, 500 })
+            foreach (int margin in new[] { 0, 5, 16, 48, 500 })
             {
-                var point = OverlayHud.Coordinates(corner, -1920, -1080, 0, -40, 400, 80, margin);
+                var point = OverlayHud.Coordinates(corner, work, monitor, 400, 80, margin);
                 Check(point == (expectedX, bottom ? -120 - margin : -1080 + margin),
                     $"{corner} uses a {margin}px vertical margin and independent horizontal alignment");
             }
-            var limited = OverlayHud.Coordinates(corner, 0, 0, 1024, 600, 400, 480, 500);
+            var atEdge = OverlayHud.Coordinates(corner, work, monitor, 400, 80, -100);
+            Check(atEdge == (expectedX, bottom ? -80 : -1080), $"{corner} stays on its monitor with a negative margin");
+            var limited = OverlayHud.Coordinates(corner, small, small, 400, 480, 500);
             Check(limited.Y == (bottom ? 0 : 120), "A large margin cannot push the HUD past the opposite edge");
         }
 
@@ -2511,22 +2527,32 @@ internal static class Program
             Check(Layout(options with { MaxWidthPercent = 70 }, 1280, 1280, 720) == wide,
                 "The full size returns after moving back to a larger work area");
             if (output == null) return;
-            // Top-edge crops of the actual WPF HUD using simulated 1280 x 720 display geometry.
+            // Screen-edge crops of the WPF HUD on a simulated 1280 x 720 display.
+            var screen = new RectPx { Right = 1280, Bottom = 720 };
             foreach (var display in new[] { options with { MaxWidthPercent = 70, EdgeMarginPx = 16 },
-                                           options with { MaxWidthPercent = 30, EdgeMarginPx = 48 } })
+                                           options with { MaxWidthPercent = 30, EdgeMarginPx = 48 },
+                                           options with { Position = Corner.BottomLeft, ScalePercent = 75, EdgeMarginPx = -44 } })
             {
-                var size = Layout(display, 1280, 1280, 720);
+                bool taskbar = display.Position == Corner.BottomLeft;
+                var area = taskbar ? screen with { Bottom = 672 } : screen;
+                var size = Layout(display, screen.Right, area.Right, area.Bottom);
                 int width = (int)Math.Ceiling(size.Width), height = (int)Math.Ceiling(size.Height);
-                var (x, y) = OverlayHud.Coordinates(display.Position, 0, 0, 1280, 720, width, height, display.EdgeMarginPx);
+                var (x, y) = OverlayHud.Coordinates(display.Position, area, screen, width, height, display.EdgeMarginPx);
                 var bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
                 bitmap.Render(surface);
                 var crop = new Canvas();
+                if (taskbar)
+                {
+                    var bar = new Border { Width = 1280, Height = 48, Background = new SolidColorBrush(Color.FromRgb(32, 32, 36)) };
+                    Canvas.SetBottom(bar, 0);
+                    crop.Children.Add(bar);
+                }
                 var image = new Image { Source = bitmap };
                 Canvas.SetLeft(image, x);
-                Canvas.SetTop(image, y);
+                Canvas.SetTop(image, taskbar ? y - (screen.Bottom - 180) : y);
                 crop.Children.Add(image);
                 DrawElement(crop, new SolidColorBrush(Color.FromRgb(51, 65, 81)),
-                    $"overlay-width-{display.MaxWidthPercent}", 180, 1280);
+                    taskbar ? "overlay-taskbar" : $"overlay-width-{display.MaxWidthPercent}", 180, 1280);
             }
         }
         finally { hud.Close(); Theme.Apply("Dark"); }
