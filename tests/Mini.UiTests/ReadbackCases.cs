@@ -18,8 +18,8 @@ internal static class ReadbackCases
         var controls = new Capabilities("Coffee Lake", new(-250, 0, -40) { ExactOffset = true },
             new(-250, 0, -25) { ExactOffset = true }, new(60, 100, 94));
         var offsets = new TuneRequest(Core: -40, Cache: -25);
-        var first = new SignInEvidence("first", "logon A", true, null);
-        var next = new SignInEvidence("next", "logon B", true, first.Boot);
+        var first = "logon A";
+        var next = "logon B";
         string path = Path.Combine(Path.GetTempPath(), $"mini-readback-{Guid.NewGuid():N}.json");
         string token = Guid.NewGuid().ToString("N");
         const string user = "readback-user";
@@ -35,7 +35,7 @@ internal static class ReadbackCases
         {
             bool refused = false;
             var journal = Open();
-            try { SignInPlan.Approve(journal, cpu, selected, probe, first, "A", fromReadback: consent); }
+            try { SignInPlan.Approve(journal, cpu, selected, probe, first, fromReadback: consent); }
             catch (InvalidOperationException) { refused = true; }
             Check(refused && Open().ApprovedFor(cpu) is null && Open().SavedFor(cpu) is null, scenario);
         }
@@ -60,14 +60,14 @@ internal static class ReadbackCases
             Refuse(offsets, single, "cache disappeared after consent");
             Refuse(new(Core: -40), controls, "consent must cover both offsets");
 
-            var plan = SignInPlan.Approve(Open(), cpu, offsets, controls, first, "A", fromReadback: true);
+            var plan = SignInPlan.Approve(Open(), cpu, offsets, controls, first, fromReadback: true);
             var journal = Open();
             Check(journal.ApprovedFor(cpu) == plan && journal.SavedFor(cpu) == offsets &&
                 journal.LastFor(cpu) is null && !journal.Successful(cpu), "consent persists without a fake dispatch");
             token = Guid.NewGuid().ToString("N");
-            var claim = SignInPlan.Claim(Open(), cpu, next, "A", true);
+            var claim = SignInPlan.Reserve(Open(), cpu, next);
             Check(claim != null && claim.Revision == plan.Revision && claim.Targets == offsets &&
-                SignInPlan.Claim(Open(), cpu, next, "A", true) is null, "claim once after a clean reboot");
+                SignInPlan.Reserve(Open(), cpu, next) is null, "claim once after a reboot");
             Open().SetApproval(cpu, null);
             journal = Open();
             Check(journal.ApprovedFor(cpu) is null && journal.SavedFor(cpu) == offsets &&
@@ -99,7 +99,7 @@ internal static class ReadbackCases
                 Check(!SignInPlan.Choices(Open("other"), cpu, controls).FromReadback &&
                     !SignInPlan.Choices(journal, cpu with { Stepping = 11 }, controls).FromReadback,
                     "no migration from another account or CPU");
-                plan = SignInPlan.Approve(journal, cpu, selected, controls, next, "A", fromReadback: true);
+                plan = SignInPlan.Approve(journal, cpu, selected, controls, next, fromReadback: true);
                 journal = Open();
                 Check(plan.Targets == selected && journal.SavedFor(cpu) == combined && journal.Successful(cpu) &&
                     journal.LastFor(cpu) is null, "persist both inputs but authorize only the selected targets");

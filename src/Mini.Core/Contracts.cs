@@ -33,8 +33,8 @@ public sealed record IntelOffsetReadback(uint Before, uint Requested, uint Obser
 public sealed record OperationResult(string Label, Outcome Status, string Detail, VoltageDomain? Domain = null)
 {
     public IntelOffsetReadback? IntelOffset { get; init; }
-    // This step encountered contention. Only the complete live batch can
-    // establish whether another interval is safe. Never infer it from text.
+    // Busy reply or temporary failure before dispatch. Only the complete
+    // live batch can establish whether to retry. Never infer it from text.
     [System.Text.Json.Serialization.JsonIgnore]
     public bool TransientBusy { get; init; }
     // A concise explanation for the control row. Keep the complete diagnostic

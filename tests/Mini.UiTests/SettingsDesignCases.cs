@@ -102,13 +102,13 @@ internal static class SettingsDesignCases
                 "The manual copy shortcut fits between both actions at minimum width");
             Check(frame.Visibility == Visibility.Visible && window.DeviceInfo.Visibility == Visibility.Visible &&
                 window.DeviceInfo.SelectedText == copied &&
-                window.CopyFeedback.Text.Contains("Ctrl+C") && reads == 2 && adapter.Count == 1,
+                window.CopyFeedback.Text.Contains("Ctrl+C") && reads == 2 && adapter.Count == 2,
                 "A busy clipboard offers a manual copy without rechecking the device or reapplying");
             Click(window.DetailsToggle);
             driver = DriverState.Denied;
             Click(window.RetryCheck);
             Check(window.DeviceSummary.Text.Contains("access denied") && window.DeviceInfo.Text.Contains("access denied")
-                && window.CopyFeedback.Text == "" && adapter.Count == 1,
+                && window.CopyFeedback.Text == "" && adapter.Count == 2,
                 "Access failures stay visible even when the installed package has a version");
             driver = DriverState.Missing;
             Click(window.RetryCheck);
@@ -117,12 +117,12 @@ internal static class SettingsDesignCases
             driver = DriverState.Ready;
             window.RefreshAsync().GetAwaiter().GetResult();
             Click(window.ResetButton);
-            Check(prompts == 1 && restarts == 0 && window.ResetButton.IsEnabled && adapter.Count == 1,
+            Check(prompts == 1 && restarts == 0 && window.ResetButton.IsEnabled && adapter.Count == 2,
                 "Cancelling Reset in Settings keeps the saved values");
             confirm = true;
             Click(window.ResetButton);
             Program.Draw(window, "settings-restart-refused", 700, 460);
-            Check(prompts == 2 && restarts == 1 && !window.ResetButton.IsEnabled && adapter.Count == 1 &&
+            Check(prompts == 2 && restarts == 1 && !window.ResetButton.IsEnabled && adapter.Count == 2 &&
                 window.RequestSummary.Visibility == Visibility.Collapsed && !window.DeviceInfo.Text.Contains("Last request") &&
                 window.SettingsNotice.Visibility == Visibility.Visible && window.SettingsNotice.Text.Contains("Restart refused"),
                 "After a declined restart Settings clears the stale report and shows the restart error");

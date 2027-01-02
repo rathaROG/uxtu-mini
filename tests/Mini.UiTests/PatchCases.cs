@@ -18,32 +18,32 @@ internal static class PatchCases
 
         string marker = Guid.NewGuid().ToString("N");
         string user = "fixture";
-        var first = new SignInEvidence("first", "a", true, null);
-        var second = new SignInEvidence("second", "b", true, "first");
-        var third = new SignInEvidence("third", "c", true, "second");
+        var first = "a";
+        var second = "b";
+        var third = "c";
         var now = first;
         var cpu = new CpuIdentity("AuthenticAMD", 26, 68, 0, "AMD Ryzen 9 9955HX");
         var target = new TuneRequest(83, -8);
-        var j = new SessionJournal(null, () => marker, () => user) { Evidence = () => now };
+        var j = new SessionJournal(null, () => marker, () => user);
         int writes = 0;
         using var device = AmdAdapter.Simulate(cpu, _ =>
         {
-            Check(j.ApprovedFor(cpu) == null, "Pending manual writes must be disarmed");
+            Check(!j.CanReapply(cpu), "A pending manual write blocks reapplication");
             writes++;
             return 1;
         });
         var session = new TuningSession(device, cpu, j, () => null);
         void Apply(TuneRequest request) =>
             Check(session.Execute(request).All(r => r.Status == Outcome.Accepted), "Fixture must accept the request");
-        void Boot(SignInEvidence evidence)
+        void Boot(string logon)
         {
             marker = Guid.NewGuid().ToString("N");
-            now = evidence;
+            now = logon;
             Check(j.BlockReason() == null, "Fixture reboot should release the restart interlock");
         }
 
         Apply(target);
-        var full = SignInPlan.Approve(j, cpu, target, device.Probe(), first, "A");
+        var full = SignInPlan.Approve(j, cpu, target, device.Probe(), first);
         foreach (var request in new[] { target, new(83), new(Core: -8) })
         {
             Apply(request);
@@ -55,38 +55,31 @@ internal static class PatchCases
         var refusal = session.Execute(new(80), () => ++guard == 1);
         Check(writes == before && SignInPlan.NothingSent(refusal) && j.ApprovedFor(cpu) == full &&
             j.LastFor(cpu) == target && j.SavedFor(cpu) == target, "Post-Begin cancellation leaves both consent and history alone");
-        Check(!full.CoversManual(null) && !full.CoversManual(new(Core: 0)) && !full.CoversManual(new(80)) &&
-            !full.CoversManual(new(Cache: -8)), "Restore, zero and unapproved domains are never a manual replay");
         Apply(new(82));
-        Check(j.ApprovedFor(cpu) == null, "A changed limit revokes consent");
+        Check(j.ApprovedFor(cpu)?.Targets == new TuneRequest(82, -8), "A new limit updates only temperature");
         Apply(target);
-        SignInPlan.Approve(j, cpu, new(83), device.Probe(), first, "A");
+        SignInPlan.Approve(j, cpu, new(83), device.Probe(), first);
         Apply(target);
-        Check(j.ApprovedFor(cpu) == null, "An unapproved domain cannot piggyback on approved temperature");
-        SignInPlan.Approve(j, cpu, target, device.Probe(), first, "A");
-        j.ManualBios = "B";
-        Apply(target);
-        Check(j.ApprovedFor(cpu) == null, "Never retain approval across a firmware change");
-        j.ManualBios = "A";
+        Check(j.ApprovedFor(cpu)?.Targets == new TuneRequest(83), "A manual voltage change never selects voltage");
 
         foreach (var outcome in new[] { Outcome.Failed, Outcome.Unknown, Outcome.NotSent })
         {
-            SignInPlan.Approve(j, cpu, target, device.Probe(), now, "A");
+            SignInPlan.Approve(j, cpu, target, device.Probe(), now);
             j.Begin(cpu, target);
             j.Complete(outcome == Outcome.Unknown, [new("Tctl", Outcome.Accepted, "ok"),
                 new("cHTC", outcome, "stopped"), new("Curve", Outcome.Skipped, "stopped", VoltageDomain.Core)]);
-            Check(j.ApprovedFor(cpu) == null, "Incomplete replay cannot keep consent");
+            Check(j.SavedFor(cpu) == target, "Incomplete replay cannot replace the last approved settings");
             if (outcome == Outcome.Unknown)
             {
                 Check(j.BlockReason() != null, "Uncertain replay keeps restart protection");
                 Boot(second);
-                j.CheckShutdown(cpu, () => now);
+                Check(j.ApprovedFor(cpu)?.Targets == target, "A new boot recovers only the original approval");
             }
             Apply(target);
         }
 
         // Real UI state, simulated driver refusal after the journal is Pending.
-        var plan = SignInPlan.Approve(j, cpu, target, device.Probe(), now, "A");
+        var plan = SignInPlan.Approve(j, cpu, target, device.Probe(), now);
         var services = new SignInServices(() => now, () => true, () => new("A", "test", "test"),
             (_, _, _) => Task.FromResult(true));
         var window = new MainWindow(new Preferences(), false, cpu, new Refusing(device.Probe()),
@@ -109,10 +102,10 @@ internal static class PatchCases
         foreach (bool scheduler in new[] { true, false })
         {
             now = first;
-            j = new(null, () => marker, () => user) { Evidence = () => now };
+            j = new(null, () => marker, () => user);
             session = new(device, cpu, j, () => null);
             Apply(target);
-            plan = SignInPlan.Approve(j, cpu, target, device.Probe(), now, "A");
+            plan = SignInPlan.Approve(j, cpu, target, device.Probe(), now);
             Boot(second);
             int prompts = 0;
             var failure = services with
@@ -121,32 +114,24 @@ internal static class PatchCases
                 Diagnostics = () => scheduler ? new("A", "test", "test") : throw new TimeoutException("diagnostics busy"),
                 Countdown = (_, _, _, _) => { prompts++; return Task.FromResult(true); }
             };
-            bool reservedBeforeProbe = false;
             window = new MainWindow(new Preferences { StartInTray = scheduler }, true, cpu,
-                AmdAdapter.Simulate(cpu, _ => throw new InvalidOperationException("Unexpected request")),
-                () =>
-                {
-                    reservedBeforeProbe = j.ApprovedFor(cpu)?.Boot == second.Boot;
-                    throw new TimeoutException("sensor busy");
-                }, simulatedJournal: j, simulatedSignIn: failure);
+                AmdAdapter.Simulate(cpu, _ => 1), simulatedJournal: j, simulatedSignIn: failure);
             window.RunSignInAsync(loadControls: !scheduler).GetAwaiter().GetResult();
-            if (!scheduler) Check(reservedBeforeProbe && window.ReapplyVoltage.IsChecked == true,
-                "A visible sign-in reserves the logon before waiting for sensors and loads approval after probe failure");
-            Check(prompts == 0 && window.StartupNotice.Text.Contains("busy") && j.ApprovedFor(cpu)?.Boot == second.Boot &&
-                SignInPlan.Claim(j, cpu, now, "A", true) == null, "Transient failure consumes this logon without prompting");
+            Check(prompts == 1 && j.LastFor(cpu) == target && j.ApprovedFor(cpu)?.Logon == second &&
+                SignInPlan.Reserve(j, cpu, now) == null, "Scheduler and BIOS failures cannot veto a countdown");
             window.Close();
             Boot(third);
-            Check(SignInPlan.Claim(j, cpu, now, "A", true)?.Revision == plan.Revision,
-                "Next clean sign-in is eligible after a transient fault");
+            Check(SignInPlan.Reserve(j, cpu, now)?.Revision == plan.Revision,
+                "The next sign-in remains eligible");
         }
 
         // Automatic sign-in, wake and Apply saved sequence from the AMD review.
-        Boot(new("fourth", "d", true, now.Boot));
+        Boot("d");
         before = writes;
         window = new MainWindow(new Preferences { StartInTray = true }, true, cpu,
             AmdAdapter.Simulate(cpu, _ => { writes++; return 1; }), simulatedJournal: j, simulatedSignIn: services);
         window.RunSignInAsync().GetAwaiter().GetResult();
-        Check(writes == before + 3 && !window.ApplyButton.IsEnabled && j.ApprovedFor(cpu)?.Boot == now.Boot,
+        Check(writes == before + 3 && !window.ApplyButton.IsEnabled && j.ApprovedFor(cpu)?.Logon == now,
             "Successful AMD sign-in sent both domains once");
         window.HandlePowerChangeAsync(PowerModes.Suspend).GetAwaiter().GetResult();
         window.HandlePowerChangeAsync(PowerModes.Resume).GetAwaiter().GetResult();
@@ -158,9 +143,9 @@ internal static class PatchCases
             "Post-wake Apply saved leaves both approvals intact");
         window.Close();
 
-        foreach (var why in new string?[] { null, "Another window covered the countdown." })
+        foreach (var why in new string?[] { null, "The user changed settings." })
         {
-            Boot(new(now.Boot + "-next", "test", true, now.Boot));
+            Boot(now + "-next");
             var skip = services with
             {
                 Countdown = (_, _, _, reason) => { reason(why); return Task.FromResult(false); }
@@ -170,74 +155,12 @@ internal static class PatchCases
                 simulatedJournal: j, simulatedSignIn: skip);
             window.RunSignInAsync().GetAwaiter().GetResult();
             Check(window.StartupNotice.Text.Contains(why ?? "You skipped") && writes == before + 6 &&
-                j.ApprovedFor(cpu)?.Boot == now.Boot, "Skip and automatic cancellation have distinct feedback");
+                j.ApprovedFor(cpu)?.Logon == now, "Skip and automatic cancellation have distinct feedback");
             window.Close();
         }
 
-        // If a temperature command times out before voltage, its explicit
-        // Skipped result rules out an interrupted curve dispatch.
-        j.Begin(cpu, new(80, -12));
-        j.Complete(true, [new("Tctl", Outcome.Unknown, "timeout"),
-            new("Curve", Outcome.Skipped, "stopped", VoltageDomain.Core)]);
-        Boot(new("after-timeout", "test", true, now.Boot));
-        j.CheckShutdown(cpu, () => now);
-        Check(j.InterruptedVoltage(cpu) == null && !j.VoltageNeedsReview(cpu),
-            "An explicitly skipped curve isn't blamed for an unknown thermal result");
-
-        var intel = new CpuIdentity("GenuineIntel", 6, 158, 10, "Intel Core i7-8750H");
-        OperationResult core = new("Core", Outcome.Verified, "ok", VoltageDomain.Core);
-        OperationResult cache = new("Cache", Outcome.Verified, "ok", VoltageDomain.Cache);
-        now = first;
-        j = new(null, () => marker, () => user) { Evidence = () => now };
-        j.Begin(intel, new(Core: -80));
-        j.Complete(false, [core]);
-        Boot(second);
-        j.CheckShutdown(intel, () => now);
-        j.Begin(intel, new(Cache: -40));
-        j.Complete(false, [cache]);
-        Boot(third with { Clean = false });
-        j.CheckShutdown(intel, () => now);
-        Check(!j.ReviewFor(intel, VoltageDomain.Core) && j.ReviewFor(intel, VoltageDomain.Cache),
-            "An unrelated later crash cannot taint an earlier cleanly ended Core request");
-        j.Begin(intel, new(Core: -150));
-        Check(j.BlockReason() != null, "Power loss during Apply requires a Windows restart");
-        Boot(new("fourth", "d", false, "third"));
-        j.CheckShutdown(intel, () => now);
-        Check(j.InterruptedVoltage(intel) == new TuneRequest(Core: -150) && j.SavedFor(intel)?.Core == -80 &&
-            j.ReviewFor(intel, VoltageDomain.Core) && j.ReviewFor(intel, VoltageDomain.Cache),
-            "Show the attempted offset separately from the prior successful value");
-        j.Begin(intel, new(80));
-        j.Complete(false, [new("Limit", Outcome.Verified, "ok")]);
-        Check(j.InterruptedVoltage(intel)?.Core == -150, "Temperature cannot erase a failed voltage attempt");
-        j.Begin(intel, new(Core: -20));
-        j.Complete(false, [core]);
-        Check(j.InterruptedVoltage(intel) == null && !j.ReviewFor(intel, VoltageDomain.Core) &&
-            j.ReviewFor(intel, VoltageDomain.Cache), "Retest clears only the explicitly tested domain");
-
-        now = first;
-        j = new(null, () => marker, () => user) { Evidence = () => now };
-        j.Begin(intel, new(Core: -150));
-        Boot(second);
-        j.CheckShutdown(intel, () => now);
-        Check(j.InterruptedVoltage(intel)?.Core == -150 && j.VoltageNeedsReview(intel) && j.SavedFor(intel)?.Core == null,
-            "Unfinished first request is visible even without any earlier saved value");
-
-        now = first;
-        j = new(null, () => marker, () => user) { Evidence = () => now };
-        j.Begin(intel, new(Core: -80));
-        j.Complete(false, [core]);
-        Boot(third);
-        j.CheckShutdown(intel, () => now);
-        Check(j.VoltageNeedsReview(intel), "A recent clean boot does not prove an unobserved earlier boot ended cleanly");
-        now = first;
-        j = new(null, () => marker, () => user) { Evidence = () => now };
-        j.Begin(intel, new(Core: -80));
-        j.Complete(false, [core]);
-        Boot(first);
-        j.CheckShutdown(intel, () => now);
-        Check(j.VoltageNeedsReview(intel), "A stale event ID cannot conceal a changed kernel boot marker");
         user = "other";
-        Check(!j.VoltageNeedsReview(intel) && j.SavedFor(intel) == null, "No cross-account recovery data");
+        Check(j.ApprovedFor(cpu) == null && j.SavedFor(cpu) == null, "No cross-account recovery data");
         return count;
     }
 

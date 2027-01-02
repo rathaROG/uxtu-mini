@@ -82,7 +82,7 @@ public sealed class AmdAdapter : ICpuAdapter
 
                     results[i] = new(step.Label, reply.Status,
                         $"{step.Display} · payload 0x{step.Payload:X2} · {trace} · {reply.Detail}", step.Domain)
-                        { Message = reply.Detail, TransientBusy = reply.RawStatus == 0xFC };
+                        { Message = reply.Detail, TransientBusy = reply.RawStatus == 0xFC || reply.Status == Outcome.NotSent };
                     if (reply.Status == Outcome.Unknown) uncertain = true;
                     if (reply.Status != Outcome.Accepted) break;
                 }
@@ -105,8 +105,8 @@ public sealed class AmdAdapter : ICpuAdapter
                 }
                 catch (Exception ex) when (!started && SmuTransport.IsTransportError(ex))
                 {
-                    results[0] = new(steps[0].Label, Outcome.NotSent, ex.Message)
-                        { TransientBusy = ex is HardwareBusyException };
+                    results[0] = new(steps[0].Label, Outcome.NotSent, ex.Message, steps[0].Domain)
+                        { TransientBusy = true };
                 }
             }
             return results;

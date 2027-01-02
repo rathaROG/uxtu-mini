@@ -51,9 +51,9 @@ On Intel, turn off **Link cache** to edit the offsets separately. Some CPUs offe
 
 ### Apply at sign-in
 
-Once you’ve tested your settings, turn on **Apply at sign-in** and select the values to reuse. Mini applies them once by default. For repeats, set **Reapply every** to 5, 10, 30, or 60 seconds. Repeats start only after a successful sign-in request. Opening Mini manually never starts them.
+Once you’ve tested your settings, turn on **Apply at sign-in** and select temperature, voltage or both. Mini applies them once by default. To keep checking after the sign-in countdown, set **Reapply every** to 5, 10, 30, or 60 seconds. Opening Mini manually never starts repeats.
 
-Hold <kbd>Shift</kbd> for one second during the ten-second countdown to skip all automatic CPU changes for that sign-in. This works even with **Show reminder** off.
+During the ten-second countdown, choose **Skip**, exit Mini or hold <kbd>Shift</kbd> for one second to [skip this sign-in](USER-GUIDE.md#skip-this-sign-in). Shift works even with **Show reminder** off. Mini keeps your selections for the next sign-in, even after a crash.
 
 ## Game overlay
 

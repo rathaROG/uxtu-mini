@@ -101,7 +101,7 @@ public partial class MainWindow
 
     private void SaveWindowPlacement(bool resized = false)
     {
-        if (Stopping || WindowState != WindowState.Normal || (!resized && lastPosition == null)) return;
+        if (closed || maintenanceRequested || WindowState != WindowState.Normal || (!resized && lastPosition == null)) return;
         var position = MonitorBounds.Position(new WindowInteropHelper(this).Handle);
         bool moved = lastPosition.HasValue && position.HasValue && lastPosition != position;
         if (!moved && !resized) return;

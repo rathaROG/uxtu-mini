@@ -106,8 +106,8 @@ internal static class LauncherCases
             replacement = LaunchAgain(id, user, startup: false);
             Check(!replacement.Wait(400), "A manual replacement waits for the old adapter to be disposed");
         }
-        Check(replacement.Wait(2000) && replacement.Result,
-            "A manual replacement acquires the existing mutex after slow shutdown");
+        Check(replacement.Wait(2000), "A manual replacement finishes promptly after slow shutdown");
+        Check(replacement.Result, "A manual replacement acquires the existing mutex after slow shutdown");
 
         using (var owner = WindowActivation.Start(id, user, startup: false) ?? throw new Exception("No owner"))
         {

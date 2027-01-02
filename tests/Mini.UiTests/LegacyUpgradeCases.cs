@@ -1,9 +1,6 @@
 using System.IO;
 using System.Text.Json;
-using System.Windows;
-using UxtuMini;
 using UxtuMini.Core;
-using UxtuMini.Core.Amd;
 using UxtuMini.Platform;
 
 internal static class LegacyUpgradeCases
@@ -19,32 +16,37 @@ internal static class LegacyUpgradeCases
 
         string path = Path.Combine(Path.GetTempPath(), $"mini-prior-{Guid.NewGuid():N}.json");
         string firstMarker = Guid.NewGuid().ToString("N"), secondMarker = Guid.NewGuid().ToString("N");
-        var first = new SignInEvidence("first", "a", true, null);
-        var second = new SignInEvidence("second", "b", true, "first");
+        const string logon = "000000000000ABCD", next = "0000000000001234";
+        const string original = "0000000000018E3D-08DE123456789012-" + logon;
         var intel = new CpuIdentity("GenuineIntel", 6, 158, 10, "Intel Core i7-8750H");
         var amd = new CpuIdentity("AuthenticAMD", 26, 68, 0, "AMD Ryzen 9 9955HX");
-        var all = new TuneRequest(80, -60, -40);
-        var heat = new TuneRequest(80);
-        // Emit the old shape directly. Merely changing Build on a new journal
-        // leaves both origins present and does not exercise migration.
-        SignInPlan? Seed(CpuIdentity cpu, TuneRequest values, TuneRequest? approved, TuneRequest? sent = null)
+        var lunar = new CpuIdentity("GenuineIntel", 6, 189, 0, "Intel Core Ultra 7 258V");
+        var heat = new TuneRequest(85);
+
+        // Write the 0.3.1 wire format, including obsolete fields and a token
+        // prefixed by startup information. Do not serialize today's SignInPlan.
+        Guid Seed(CpuIdentity cpu, TuneRequest values, TuneRequest? approved, TuneRequest? paused = null,
+            string state = "Complete")
         {
-            bool unverified = cpu == amd;
-            var status = unverified ? Outcome.Accepted : Outcome.Verified;
-            SignInPlan? plan = approved == null ? null :
-                new(Guid.NewGuid(), "0.3.1", "A", approved, first.Boot, first.Logon, unverified, firstMarker);
-            var results = new List<OperationResult> { new("Temperature", status, "ok") };
-            var last = sent ?? values;
-            if (last.Core != null) results.Add(new("Core", status, "ok", VoltageDomain.Core));
-            if (last.Cache != null) results.Add(new("Cache", status, "ok", VoltageDomain.Cache));
+            Guid revision = Guid.NewGuid();
+            var plan = approved == null ? null : new
+            {
+                Revision = revision, Build = "0.3.1", Bios = "P5405CSA.336", Targets = approved,
+                Boot = "0000000000018E3D-08DE123456789012", Logon = original, Unverified = cpu == amd,
+                Marker = firstMarker, ReleaseSeries = 1, ReapplySeconds = 10
+            };
+            var results = new[] { new OperationResult("Temperature", cpu == amd ? Outcome.Accepted : Outcome.Verified, "ok") };
             File.WriteAllText(path, JsonSerializer.Serialize(new
             {
-                Boot = firstMarker, User = "tester", CPU = cpu.Name, State = "Complete", Time = DateTimeOffset.UtcNow,
-                Operation = "Temperature,Core", Schema = 2, Identity = cpu, Request = last,
-                LastSent = last, SavedInputs = values, Results = results, Approval = plan
+                Boot = firstMarker, User = "tester", CPU = cpu.Name, State = state, Time = DateTimeOffset.UtcNow,
+                Operation = "Temperature", Schema = 2, Identity = cpu, Request = heat,
+                LastSent = heat, SavedInputs = values, Results = results, Approval = plan, Paused = paused,
+                CoreOrigin = new { Boot = "old", Marker = firstMarker, EndedCleanly = false },
+                ReviewCore = false, ReviewCache = false, LegacyCore = false, LegacyCache = false
             }));
-            return plan;
+            return revision;
         }
+
         SessionJournal Open(string marker)
         {
             var journal = new SessionJournal(() => path, () => marker, () => "tester");
@@ -54,96 +56,53 @@ internal static class LegacyUpgradeCases
 
         try
         {
-            foreach (var target in new TuneRequest?[] { null, heat, all })
+            foreach (var cpu in new[] { intel, amd, lunar })
             {
-                var old = Seed(intel, all, target);
-                var journal = Open(firstMarker);
-                int reads = 0;
-                journal.CheckShutdown(intel, () => { reads++; return first; });
-                Check(reads == 1 && journal.ApprovedFor(intel) == old && journal.LastFor(intel) == all,
-                    "Migration uses one snapshot and leaves selection and dispatch history unchanged");
-                journal = Open(secondMarker);
-                var claimed = SignInPlan.Claim(journal, intel, second, "A", true);
-                Check(!journal.VoltageNeedsReview(intel) && journal.SavedFor(intel) == all &&
-                    journal.LastFor(intel) == null && claimed?.Revision == old?.Revision && claimed?.Targets == target,
-                    "Confirmed same-boot Core and Cache migrate through a clean reboot without widening consent");
-            }
-
-            Seed(intel, all, all, all with { Cache = null });
-            var same = Open(firstMarker);
-            var partial = SignInPlan.Claim(same, intel, first with { Logon = "new logon" }, "A", true);
-            Check(partial?.Targets == heat && !same.ReviewFor(intel, VoltageDomain.Core) &&
-                same.ReviewFor(intel, VoltageDomain.Cache), "An unanchored Cache cannot replay on a second same-boot logon");
-            var split = Open(secondMarker);
-            split.CheckShutdown(intel, () => second);
-            Check(!split.ReviewFor(intel, VoltageDomain.Core) && split.ReviewFor(intel, VoltageDomain.Cache) &&
-                split.NeedsUpgradeReview(intel), "A carried Cache value cannot acquire the Core session");
-
-            foreach (var target in new TuneRequest?[] { null, heat, all })
-            {
-                Seed(intel, all, target);
-                var late = Open(secondMarker);
-                var claim = SignInPlan.Claim(late, intel, second, "A", true);
-                Check(late.NeedsUpgradeReview(intel) && late.SavedFor(intel) == all && late.LastFor(intel) == null &&
-                    claim?.Targets == (target == null ? null : heat),
-                    "A missed migration cannot approve voltage or introduce a temperature");
-                Check(SignInPlan.Claim(Open(secondMarker), intel, second, "A", true) == null,
-                    "Temperature-only migration still consumes this logon once");
-            }
-
-            foreach (var reason in new[] { "voltage only", "unclean", "unknown", "changed BIOS", "disabled task", "mismatch" })
-            {
-                Seed(intel, all, reason switch
+                var all = cpu == intel ? new TuneRequest(85, -60, -40) : cpu == amd ? new TuneRequest(85, -8) : heat;
+                var selections = cpu == lunar ? new[] { heat } : new[] { heat, all with { Temperature = null }, all };
+                foreach (var selected in selections)
                 {
-                    "voltage only" => all with { Temperature = null },
-                    "mismatch" => all with { Temperature = 75 },
-                    _ => all
-                });
-                var late = Open(secondMarker);
-                string? error = null;
-                try
-                {
-                    var history = reason == "unknown" ? null : second with { Clean = reason != "unclean" };
-                    SignInPlan.Claim(late, intel, history, reason == "changed BIOS" ? "B" : "A", reason != "disabled task");
+                    var revision = Seed(cpu, all, selected);
+                    var current = Open(firstMarker);
+                    Check(SignInPlan.Reserve(current, cpu, logon) == null && current.LastFor(cpu) == heat,
+                        "An upgrade cannot retry an already consumed 0.3.1 sign-in");
+                    var later = SignInPlan.Reserve(current, cpu, next);
+                    Check(later?.Targets == selected && later.Revision == revision && later.ReapplySeconds == 10 &&
+                        later.Logon == next && later.Unverified == (cpu == amd) && current.SavedFor(cpu) == all,
+                        $"0.3.1 active selection and protected interval survive a second sign-in for {cpu.Name}");
+                    Check(SignInPlan.Reserve(Open(firstMarker), cpu, next) == null,
+                        "A new same-boot sign-in is reserved only once");
+
+                    Seed(cpu, all, selected);
+                    var reboot = Open(secondMarker);
+                    var claimed = SignInPlan.Reserve(reboot, cpu, logon);
+                    Check(claimed?.Targets == selected && claimed.Marker == secondMarker && reboot.LastFor(cpu) == null &&
+                        reboot.SavedFor(cpu) == all && SignInPlan.Reserve(Open(secondMarker), cpu, logon) == null,
+                        "Another boot may reuse a token without reviving old live values or widening consent");
+
+                    Seed(cpu, all, null, selected);
+                    var paused = Open(secondMarker);
+                    Check(paused.PausedFor(cpu) == selected && SignInPlan.Reserve(paused, cpu, next) == null &&
+                        paused.SavedFor(cpu) == all && paused.LastFor(cpu) == null,
+                        $"0.3.1 paused choices survive without becoming active for {cpu.Name}");
                 }
-                catch (InvalidOperationException ex) { error = ex.Message; }
-                Check(error != null && late.ApprovedFor(intel) == null &&
-                    (reason != "voltage only" || error.Contains("upgrade")), $"No unsafe migration for {reason}");
+
+                foreach (var state in new[] { "Complete", "Pending", "Unknown" })
+                {
+                    Seed(cpu, all, null, state: state);
+                    var inactive = Open(secondMarker);
+                    Check(SignInPlan.Reserve(inactive, cpu, next) == null && inactive.PausedFor(cpu) == null &&
+                        inactive.SavedFor(cpu) == all, "A missing 0.3.1 approval cannot be inferred from saved inputs");
+                }
             }
 
-            // An explicit null in a current record means evidence was missing,
-            // not that an earlier Mini build omitted the properties.
-            var missing = new SessionJournal(() => path, () => firstMarker, () => "tester");
-            missing.Begin(intel, new(Core: -60));
-            missing.Complete(false, [new("Core", Outcome.Verified, "ok", VoltageDomain.Core)]);
-            var after = Open(secondMarker);
-            after.CheckShutdown(intel, () => second);
-            Check(after.VoltageNeedsReview(intel) && !after.NeedsUpgradeReview(intel),
-                "A current failed history read is not blamed on an upgrade");
-
-            var curve = new TuneRequest(80, -8);
-            Seed(amd, curve, curve);
-            int writes = 0;
-            var journalAmd = Open(secondMarker);
-            var services = new SignInServices(() => second, () => true, () => new("A", "test", "test"),
-                (summary, _, unverified) => Task.FromResult(unverified && summary == "80 °C"));
-            var window = new MainWindow(new Preferences(), true, amd,
-                AmdAdapter.Simulate(amd, _ => { writes++; return 1; }),
-                simulatedJournal: journalAmd, simulatedSignIn: services);
-            try
-            {
-                window.SignIn.IsChecked = true;
-                window.RunSignInAsync(loadControls: true).GetAwaiter().GetResult();
-                Check(writes == 2 && journalAmd.LastFor(amd) == heat && journalAmd.ApprovedFor(amd)?.Targets == heat,
-                    "Only approved AMD thermal commands run after a clean upgrade without voltage history");
-                Check(window.VoltageWarning.Visibility == Visibility.Visible && window.VoltageWarning.Text.Contains("upgrade") &&
-                    !window.ReapplyVoltage.IsEnabled && window.ReapplyTemperature.IsChecked == true,
-                    "The upgrade message survives thermal dispatch and does not suggest a crash");
-                window.ResetAsync().GetAwaiter().GetResult();
-                Check(writes == 2 && window.VoltageWarning.Visibility == Visibility.Collapsed &&
-                    !Open(secondMarker).VoltageNeedsReview(amd), "A simulated reset clears the upgrade flags without writing");
-            }
-            finally { window.Close(); }
+            Seed(intel, heat, new(75));
+            var mismatch = Open(secondMarker);
+            bool rejected = false;
+            try { SignInPlan.Reserve(mismatch, intel, next); }
+            catch (InvalidOperationException) { rejected = true; }
+            Check(rejected && mismatch.SavedFor(intel) == heat,
+                "A mismatching legacy target cannot replace or authorize a different saved value");
         }
         finally { File.Delete(path); }
         return count;

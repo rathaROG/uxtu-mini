@@ -18,22 +18,18 @@ internal sealed class SessionJournal(Func<string>? path, Func<string> boot, Func
 
     internal static SessionJournal Simulated() => new(null, () => "12345678901234567890123456789012", () => "fixture");
 
-    // Each voltage domain may have been set in a different Windows session.
-    // Once verified, retain the result even after the events roll out of the log.
-    private sealed record Origin(string Boot, string Marker, bool EndedCleanly = false);
+    // Windows ERROR_SHARING_VIOLATION and ERROR_LOCK_VIOLATION. Missing or
+    // malformed settings and revoked approval must never permit a dispatch.
+    internal static bool Busy(Exception error) => error is HardwareBusyException ||
+        error is IOException && (error.HResult & 0xFFFF) is 32 or 33;
+
     private sealed record Entry(string Boot, string User, string CPU, string State, DateTimeOffset Time,
         string Operation, int Schema = 0, CpuIdentity? Identity = null, TuneRequest? Request = null,
         TuneRequest? LastSent = null, bool PartialThermal = false, IReadOnlyList<OperationResult>? Results = null,
         TuneRequest? SavedInputs = null, SignInPlan? Approval = null, Guid? SignInRevision = null,
-        bool ReviewCore = false, bool ReviewCache = false, Origin? CoreOrigin = null,
-        Origin? CacheOrigin = null, TuneRequest? Interrupted = null, TuneRequest? Paused = null,
-        bool OffsetsCleared = false, bool LegacyCore = false, bool LegacyCache = false);
+        TuneRequest? Paused = null, bool OffsetsCleared = false);
     private Entry? current, memory, previous, beforeDispatch;
     private (SignInPlan Plan, bool Repeating)? dispatching;
-    private SignInPlan? retain;
-    private string? voltageBoot;
-    internal Func<SignInEvidence?>? Evidence { get; set; }
-    internal string? ManualBios { get; set; }
 
     private void Save(Entry entry)
     {
@@ -55,20 +51,8 @@ internal sealed class SessionJournal(Func<string>? path, Func<string> boot, Func
         {
             try
             {
-                using var document = JsonDocument.Parse(File.ReadAllText(path()));
-                var root = document.RootElement;
-                prior = root.Deserialize<Entry>();
+                prior = JsonSerializer.Deserialize<Entry>(File.ReadAllText(path()));
                 if (prior == null) return invalid;
-                // Old schema-2 journals omitted the origin properties altogether.
-                // A present null can instead mean a current event-log read failed.
-                if (prior is { Schema: 2, State: "Complete" } &&
-                    !root.TryGetProperty(nameof(Entry.CoreOrigin), out _) &&
-                    !root.TryGetProperty(nameof(Entry.CacheOrigin), out _))
-                {
-                    var saved = prior.SavedInputs ?? prior.LastSent;
-                    prior = prior with { LegacyCore = saved?.Core < 0 && !prior.ReviewCore,
-                        LegacyCache = saved?.Cache < 0 && !prior.ReviewCache };
-                }
             }
             catch (FileNotFoundException) { return null; }
             catch (JsonException) { return invalid; }
@@ -92,8 +76,7 @@ internal sealed class SessionJournal(Func<string>? path, Func<string> boot, Func
         return prior.State == "Complete" ? null : restart;
     }
 
-    // Changing consent or marking a saved value for review must never turn
-    // an older boot's LastSent into current-boot history.
+    // Changing consent must never turn an older boot's LastSent into current history.
     private void SaveHistory(Entry entry)
     {
         bool sameBoot = current != null;
@@ -103,67 +86,6 @@ internal sealed class SessionJournal(Func<string>? path, Func<string> boot, Func
 
     private Entry? For(CpuIdentity cpu) =>
         previous is { } entry && entry.Identity == cpu && entry.User == user() ? entry : null;
-
-    internal bool VoltageNeedsReview(CpuIdentity cpu) => For(cpu) is { ReviewCore: true } or { ReviewCache: true };
-    internal bool ReviewFor(CpuIdentity cpu, VoltageDomain domain) =>
-        (domain == VoltageDomain.Core ? For(cpu)?.ReviewCore : For(cpu)?.ReviewCache) == true;
-    internal TuneRequest? InterruptedVoltage(CpuIdentity cpu) => For(cpu)?.Interrupted;
-    private static bool UpgradeReview(Entry entry) =>
-        (entry.ReviewCore || entry.ReviewCache) && entry.Interrupted == null &&
-        (!entry.ReviewCore || entry.LegacyCore) && (!entry.ReviewCache || entry.LegacyCache);
-    internal bool NeedsUpgradeReview(CpuIdentity cpu) => For(cpu) is { } entry && UpgradeReview(entry);
-
-    private static TuneRequest? Offsets(int? core, int? cache) =>
-        core < 0 || cache < 0 ? new(Core: core < 0 ? core : null, Cache: cache < 0 ? cache : null) : null;
-
-    internal void CheckShutdown(CpuIdentity cpu, Func<SignInEvidence?> evidence)
-    {
-        if (For(cpu) is not { } entry) return;
-        // A crash before Complete may have involved a different value, or
-        // even the first voltage request. Keep it separate from saved inputs.
-        var attempted = entry.Interrupted;
-        if (entry.State != "Complete" && current == null && entry.Request is { } request)
-        {
-            // An earlier command may have stopped the sequence before voltage.
-            // A Pending record with no result is necessarily inconclusive.
-            bool Possible(VoltageDomain domain) => entry.Results?.Any(r =>
-                r.Domain == domain && r.Status is Outcome.NotSent or Outcome.Skipped) != true;
-            attempted = Offsets(request.Core < 0 && Possible(VoltageDomain.Core) ? request.Core : attempted?.Core,
-                request.Cache < 0 && Possible(VoltageDomain.Cache) ? request.Cache : attempted?.Cache);
-        }
-
-        var saved = SavedFor(cpu);
-        SignInEvidence? now = null;
-        bool read = false;
-        (bool Review, Origin? Source) Check(int? value, int? lastSent, bool flagged, Origin? source, bool legacy)
-        {
-            if (flagged || !(value < 0) || source?.EndedCleanly == true) return (flagged, source);
-            // Only a matching dispatch from this kernel session can identify a
-            // missing origin. Never attach a carried value to a later boot.
-            if (source == null && (current == null || entry.State != "Complete" || lastSent != value))
-                return (legacy || current == null, null);
-            if (!read) { now = evidence(); read = true; }
-            if (source == null)
-                return (false, now == null || string.IsNullOrWhiteSpace(now.Boot) ? null : new(now.Boot, entry.Boot));
-            if (now == null || now.Boot == source.Boot)
-                return (source.Marker != CurrentBoot(), source);
-            return now?.CleanEndOf(source.Boot) == true
-                ? (false, source with { EndedCleanly = true }) : (true, source);
-        }
-        var core = Check(saved?.Core, entry.LastSent?.Core, entry.ReviewCore || attempted?.Core < 0,
-            entry.CoreOrigin, entry.LegacyCore);
-        var cache = Check(saved?.Cache, entry.LastSent?.Cache, entry.ReviewCache || attempted?.Cache < 0,
-            entry.CacheOrigin, entry.LegacyCache);
-        var marked = entry with { ReviewCore = core.Review, ReviewCache = cache.Review,
-            CoreOrigin = core.Source, CacheOrigin = cache.Source, Interrupted = attempted,
-            LegacyCore = entry.LegacyCore && core.Source == null, LegacyCache = entry.LegacyCache && cache.Source == null };
-        // If migration missed the original boot, retain only the temperature
-        // the user already approved. Never salvage an invalid or interrupted plan.
-        if (UpgradeReview(marked) && entry.Approval is { Targets.Temperature: int limit } plan &&
-            (plan.Targets.Core != null || plan.Targets.Cache != null) && plan.ApprovalProblem(this, cpu) == null)
-            marked = marked with { Approval = plan with { Revision = Guid.NewGuid(), Targets = new(limit) } };
-        if (marked != entry) SaveHistory(marked);
-    }
 
     internal string? CurrentBoot() => readBoot == null ? boot() : readBoot();
     internal string MarkBoot() => boot();
@@ -209,8 +131,7 @@ internal sealed class SessionJournal(Func<string>? path, Func<string> boot, Func
                 return null;
         }
         else if (entry.State != "Complete" ||
-            !HasValues(entry.SavedInputs) && !HasValues(entry.LastSent) && entry.Approval == null && entry.Paused == null &&
-            !entry.ReviewCore && !entry.ReviewCache && !entry.LegacyCore && !entry.LegacyCache && entry.Interrupted == null)
+            !HasValues(entry.SavedInputs) && !HasValues(entry.LastSent) && entry.Approval == null && entry.Paused == null)
             return null;
         return JsonSerializer.Serialize(new { entry, recoveryBoot });
     }
@@ -226,28 +147,27 @@ internal sealed class SessionJournal(Func<string>? path, Func<string> boot, Func
         {
             State = "Complete", Operation = "Reset", Time = DateTimeOffset.UtcNow, Request = null, Results = null,
             SavedInputs = null, LastSent = null, Approval = null, Paused = null, SignInRevision = null,
-            ReviewCore = false, ReviewCache = false, LegacyCore = false, LegacyCache = false,
-            CoreOrigin = null, CacheOrigin = null, Interrupted = null, PartialThermal = false, OffsetsCleared = true
+            PartialThermal = false, OffsetsCleared = true
         });
     }
 
-    internal SignInPlan? ApprovedFor(CpuIdentity cpu) =>
-        For(cpu) is { State: "Complete", Paused: null } entry ? entry.Approval : null;
+    // A pending write blocks further dispatches this boot. The choice itself
+    // remains intact, including after a restart or failure to save the result.
+    internal SignInPlan? ApprovedFor(CpuIdentity cpu) => For(cpu) is { Paused: null } entry ? entry.Approval : null;
 
     // Pausing revokes consent in the same journal write that remembers the
     // selected values. Resuming requires a new approval after a fresh check.
     internal void PauseReapply(CpuIdentity cpu)
     {
-        if (For(cpu) is not { State: "Complete", Approval: { } plan } entry)
+        if (For(cpu) is not { Approval: { } plan } entry)
             throw new InvalidOperationException("Sign-in settings changed. Check again.");
         SaveHistory(entry with { Approval = null, Paused = plan.Targets });
     }
 
     internal TuneRequest? PausedFor(CpuIdentity cpu)
     {
-        if (For(cpu) is not { State: "Complete", Approval: null, Paused: { } targets } ||
-            !CanReapply(cpu) || !SignInPlan.Matches(SavedFor(cpu), targets)) return null;
-        if ((targets.Core != null || targets.Cache != null) && VoltageNeedsReview(cpu)) return null;
+        if (For(cpu) is not { Approval: null, Paused: { } targets } ||
+            !SignInPlan.Matches(SavedFor(cpu), targets)) return null;
         return targets;
     }
 
@@ -255,16 +175,16 @@ internal sealed class SessionJournal(Func<string>? path, Func<string> boot, Func
         Results.Count: > 0 } entry && entry.Identity == cpu && entry.User == user() &&
         entry.Results.All(r => r.Status == (cpu.Vendor == "GenuineIntel" ? Outcome.Verified : Outcome.Accepted));
 
-    internal bool CanReapply(CpuIdentity cpu) => Successful(cpu) ||
-        cpu.Vendor == "GenuineIntel" && previous is
-        { State: "Complete", Operation: "IntelReadback", Request: null, LastSent: null, Results: null,
-          SavedInputs: { Temperature: null } saved } entry && entry.Identity == cpu && entry.User == user() &&
-        (saved.Core < 0 || saved.Cache < 0) && (saved.Core is null or < 0) && (saved.Cache is null or < 0);
+    // SavedInputs already contains only successful values for each domain.
+    // The last request may have failed for an unrelated part of the CPU.
+    internal bool CanReapply(CpuIdentity cpu) =>
+        current is not { State: "Pending" or "Unknown" } && SavedFor(cpu) is { } saved && saved != new TuneRequest();
 
     // Missing history can be imported on upgrade. Reset is an intentional
     // removal, even when the CPU still reports the old offsets.
     internal bool CanRememberOffsets(CpuIdentity cpu) => cpu.Vendor == "GenuineIntel" &&
-        (previous == null || !previous.OffsetsCleared && Successful(cpu) && SavedFor(cpu) is { Core: null, Cache: null });
+        (previous == null || previous is { State: "Complete", OffsetsCleared: false, Request: { Core: null, Cache: null } }
+            && SavedFor(cpu) is { Core: null, Cache: null });
 
     internal void RememberOffsets(CpuIdentity cpu, SignInPlan plan)
     {
@@ -276,39 +196,23 @@ internal sealed class SessionJournal(Func<string>? path, Func<string> boot, Func
         if (previous == null)
         {
             Save(new(plan.Marker, user(), cpu.Name, "Complete", DateTimeOffset.UtcNow, "IntelReadback",
-                2, cpu, SavedInputs: saved, Approval: plan, CoreOrigin: saved.Core < 0 ? new(plan.Boot, plan.Marker) : null,
-                CacheOrigin: saved.Cache < 0 ? new(plan.Boot, plan.Marker) : null));
+                2, cpu, SavedInputs: saved, Approval: plan));
             return;
         }
-        SaveHistory(previous with { SavedInputs = saved, Approval = plan, Paused = null,
-            CoreOrigin = saved.Core < 0 ? new(plan.Boot, plan.Marker) : null, CacheOrigin = saved.Cache < 0 ? new(plan.Boot, plan.Marker) : null });
+        SaveHistory(previous with { SavedInputs = saved, Approval = plan, Paused = null });
     }
 
-    // Approval is part of the protected journal so an intervening manual dispatch,
-    // a restore or a crash cannot leave an older configuration armed.
     internal void SetApproval(CpuIdentity cpu, SignInPlan? plan)
     {
-        if (previous is not { State: "Complete" } entry || entry.Identity != cpu || entry.User != user())
+        if (For(cpu) is not { } entry)
             throw new InvalidOperationException("The saved request has changed. Check CPU controls again.");
-        if (plan != null && (plan.Targets.Core != null || plan.Targets.Cache != null) && VoltageNeedsReview(cpu))
-            throw new InvalidOperationException("Apply the voltage manually before selecting it for sign-in.");
-        // A same-boot approval can anchor a prior version's confirmed dispatch.
-        var last = LastFor(cpu);
-        var saved = SavedFor(cpu);
-        Origin? Anchor(Origin? source, int? sent, int? value) =>
-            source ?? (plan != null && sent < 0 && sent == value ? new(plan.Boot, plan.Marker) : null);
-        var core = Anchor(entry.CoreOrigin, last?.Core, saved?.Core);
-        var cache = Anchor(entry.CacheOrigin, last?.Cache, saved?.Cache);
-        SaveHistory(entry with { Approval = plan, Paused = null, CoreOrigin = core, CacheOrigin = cache,
-            LegacyCore = entry.LegacyCore && core == null, LegacyCache = entry.LegacyCache && cache == null });
+        SaveHistory(entry with { Approval = plan, Paused = null });
     }
 
     internal IReadOnlyList<OperationResult> DispatchApproved(CpuIdentity cpu, SignInPlan plan,
         Func<IReadOnlyList<OperationResult>> send, bool repeating = false)
     {
-        if (ApprovedFor(cpu) != plan) throw new InvalidOperationException("Sign-in approval changed.");
-        // Claim already consumed this logon. Keep consent through preflight.
-        // Begin persists a disarmed Pending entry before the first adapter call.
+        if (plan.ApprovalProblem(this, cpu) is string problem) throw new InvalidOperationException(problem);
         dispatching = (plan, repeating);
         try { return send(); }
         finally { dispatching = null; }
@@ -317,7 +221,8 @@ internal sealed class SessionJournal(Func<string>? path, Func<string> boot, Func
 
     public void Begin(CpuIdentity cpu, TuneRequest? request)
     {
-        if (dispatching?.Plan is { } active && (ApprovedFor(cpu) != active || request != active.Targets))
+        if (dispatching?.Plan is { } active &&
+            (ApprovedFor(cpu) != active || !SignInPlan.Matches(active.Targets, request)))
             throw new InvalidOperationException("Sign-in approval changed.");
         var fields = new List<string>();
         if (request == null) fields.Add("Restore");
@@ -328,90 +233,74 @@ internal sealed class SessionJournal(Func<string>? path, Func<string> boot, Func
         if (dispatching?.Plan is { } claimed && claimed.Marker != token)
             throw new InvalidOperationException("The Windows boot marker changed.");
         if (current?.Boot != token) current = null;
-        // A temperature edit must not erase a newly discovered interruption
-        // if another process wrote the journal since the window refreshed.
-        if (dispatching == null && current == null && Evidence != null) CheckShutdown(cpu, Evidence);
         beforeDispatch = previous;
         var prior = For(cpu);
-        retain = dispatching?.Plan;
-        if (dispatching == null && prior?.Approval is { } plan && plan.CoversManual(request) &&
-            plan.StillApproved(this, cpu, ManualBios ?? plan.Bios)) retain = plan;
-        voltageBoot = request?.Core < 0 || request?.Cache < 0 ? dispatching?.Plan.Boot ?? Evidence?.Invoke()?.Boot : null;
-
-        // A new dispatch drops both approval and any paused selection. Only a
-        // confirmed no-send can recover the paused values via beforeDispatch.
+        // Persist the original active or paused choice before touching the CPU.
+        // No requested value becomes a sign-in target until its result is known.
         Save(new(token, user(), cpu.Name, "Pending", DateTimeOffset.UtcNow, string.Join(",", fields),
             2, cpu, request, LastFor(cpu), PartialFor(cpu), SavedInputs: SavedFor(cpu) ?? new(),
-            SignInRevision: dispatching?.Plan.Revision, ReviewCore: prior?.ReviewCore == true,
-            ReviewCache: prior?.ReviewCache == true, CoreOrigin: prior?.CoreOrigin,
-            CacheOrigin: prior?.CacheOrigin, Interrupted: prior?.Interrupted,
-            OffsetsCleared: prior?.OffsetsCleared == true, LegacyCore: prior?.LegacyCore == true,
-            LegacyCache: prior?.LegacyCache == true));
-    }
-
-    // A later AMD busy reply is safe to defer only if every command already
-    // succeeded for these exact targets in this automatic session. An interval
-    // change can revise consent without changing the last successful dispatch.
-    private bool RepeatedAmdBusy(Entry prior, IReadOnlyList<OperationResult> results)
-    {
-        if (dispatching is not { Repeating: true, Plan: { Unverified: true, ReapplySeconds: > 0 } plan } ||
-            prior is not { Identity.Vendor: "AuthenticAMD", SignInRevision: not null, PartialThermal: false,
-                Results: { } accepted } || prior.Boot != plan.Marker || prior.Approval != plan ||
-            !SignInPlan.Matches(prior.LastSent, plan.Targets) || !SignInPlan.Matches(prior.SavedInputs, plan.Targets) ||
-            !plan.MatchesResults(prior.Request, accepted) || accepted.Count != results.Count) return false;
-
-        bool busy = false;
-        for (int i = 0; i < results.Count; i++)
-        {
-            var step = results[i];
-            if (step.Label != accepted[i].Label || step.Domain != accepted[i].Domain) return false;
-            if (!busy && i > 0 && step is { Status: Outcome.Failed, TransientBusy: true }) busy = true;
-            else if (step.Status != (busy ? Outcome.Skipped : Outcome.Accepted)) return false;
-        }
-        return busy;
+            Approval: prior?.Approval, Paused: prior?.Paused, SignInRevision: dispatching?.Plan.Revision,
+            OffsetsCleared: prior?.OffsetsCleared == true));
     }
 
     public void Complete(bool uncertain, IReadOnlyList<OperationResult> results)
     {
         if (current is not { State: "Pending" } entry) throw new InvalidOperationException("No pending request.");
-        if (!uncertain && beforeDispatch is { } prior && (SignInPlan.NothingSent(results) ||
-            dispatching != null && (TuningSession.IsTransientBusy(results) || RepeatedAmdBusy(prior, results))))
+        static bool Succeeded(OperationResult r) => r.Status is Outcome.Accepted or Outcome.Verified;
+        // A busy repeat of values already accepted this boot doesn't invalidate
+        // that earlier success, even when the second AMD command was busy.
+        bool unchanged = dispatching is { Repeating: true } && !entry.PartialThermal &&
+            SignInPlan.Matches(entry.LastSent, entry.Request) && results.Any(r => r.TransientBusy) &&
+            results.All(r => Succeeded(r) || r.TransientBusy || r.Status == Outcome.Skipped);
+        if (!uncertain && beforeDispatch is { } prior && (SignInPlan.NothingSent(results) || unchanged ||
+            dispatching != null && TuningSession.IsTransientBusy(results)))
         {
-            // Nothing new was applied. Preserve the consumed logon and last
-            // fully accepted request. A failed Save still leaves Pending.
             Save(prior);
             if (prior.Boot != entry.Boot) current = null;
             return;
         }
-        static bool Succeeded(OperationResult r) => r.Status is Outcome.Accepted or Outcome.Verified;
+
         bool core = results.Any(r => r.Domain == VoltageDomain.Core && Succeeded(r));
         bool cache = results.Any(r => r.Domain == VoltageDomain.Cache && Succeeded(r));
 
         // AMD may have both Tctl and cHTC. One acknowledgement cannot stand
         // for the target as a whole, even when an older target was successful.
-        var thermal = results.Where(r => r.Domain == null).ToArray();
+        var thermal = results.Where(r => r.Domain == null && !FieldResult.IsGeneral(r)).ToArray();
         bool changed = thermal.Any(Succeeded);
         bool partial = changed ? !thermal.All(Succeeded) : entry.PartialThermal;
-        TuneRequest Merge(TuneRequest? prior) => new(
-            Temperature: changed ? (partial ? null : entry.Request?.Temperature) : prior?.Temperature,
+        TuneRequest Merge(TuneRequest? prior, int? retainedLimit = null) => new(
+            Temperature: !changed ? prior?.Temperature : partial ? retainedLimit : entry.Request?.Temperature,
             Core: core ? entry.Request?.Core : prior?.Core,
             Cache: cache ? entry.Request?.Cache : prior?.Cache);
 
-        Origin? Source(bool sent, int? value, Origin? old) => !sent || uncertain ? old :
-            value < 0 && voltageBoot != null ? new(voltageBoot, entry.Boot) : null;
-        bool clearedCore = !uncertain && dispatching == null && core;
-        bool clearedCache = !uncertain && dispatching == null && cache;
-        var approval = !uncertain && retain is { } plan && entry.Request is { } request &&
-            (plan with { Targets = request }).MatchesResults(request, results) ? plan : null;
-        Save(entry with { State = uncertain ? "Unknown" : "Complete", Results = results,
-            LastSent = Merge(entry.LastSent), PartialThermal = partial,
-            SavedInputs = uncertain ? entry.SavedInputs : Merge(entry.SavedInputs),
-            ReviewCore = entry.ReviewCore && !clearedCore, ReviewCache = entry.ReviewCache && !clearedCache,
-            OffsetsCleared = entry.OffsetsCleared && !clearedCore && !clearedCache,
-            LegacyCore = entry.LegacyCore && !core, LegacyCache = entry.LegacyCache && !cache,
-            CoreOrigin = Source(core, entry.Request?.Core, entry.CoreOrigin),
-            CacheOrigin = Source(cache, entry.Request?.Cache, entry.CacheOrigin),
-            Interrupted = Offsets(clearedCore ? null : entry.Interrupted?.Core,
-                clearedCache ? null : entry.Interrupted?.Cache), Approval = approval });
+        var approval = entry.Approval;
+        var paused = entry.Paused;
+        var saved = entry.SavedInputs;
+        if (!uncertain)
+        {
+            // A partial pair is never a new saved temperature. Retain the
+            // previously chosen limit for a later sign-in or retry.
+            var selected = approval?.Targets ?? paused;
+            saved = Merge(saved, selected?.Temperature);
+            if (dispatching == null && entry.Request != null && selected != null)
+            {
+                // A manual change can update a selected field, including an
+                // explicit zero. Omitted or unselected fields remain untouched.
+                var updated = new TuneRequest(
+                    selected.Temperature != null && changed && !partial ? saved.Temperature : selected.Temperature,
+                    selected.Core != null && core ? saved.Core : selected.Core,
+                    selected.Cache != null && cache ? saved.Cache : selected.Cache);
+                if (approval != null && updated != selected)
+                    approval = approval with { Revision = Guid.NewGuid(), Targets = updated };
+                else if (paused != null) paused = updated;
+            }
+        }
+        Save(entry with
+        {
+            State = uncertain ? "Unknown" : "Complete", Results = results,
+            LastSent = Merge(entry.LastSent), PartialThermal = partial, SavedInputs = saved,
+            Approval = approval, Paused = paused,
+            OffsetsCleared = entry.OffsetsCleared && (uncertain || !core && !cache)
+        });
     }
 }

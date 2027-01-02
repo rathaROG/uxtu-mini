@@ -1,4 +1,5 @@
 using System.IO;
+using UxtuMini.Core;
 using UxtuMini.Platform;
 
 internal static class PlatformCases
@@ -13,18 +14,29 @@ internal static class PlatformCases
         }
 
         // All process, registry and shell interactions are simulated here.
-        foreach (var name in new[] { "AMD Ryzen Master", "XtuService", "PerfTune", "XTU",
-            "RyzenMaster", "AMDRyzenMaster", "ThrottleStop", "GHelper", "HandheldCompanion",
-            "Universal x86 Tuning Utility", "Universal X86 Tuning Utility CLI" })
+        Check(!typeof(SignInIdentity).Assembly.GetReferencedAssemblies()
+            .Any(assembly => assembly.Name == "System.Diagnostics.EventLog"),
+            "The app must be able to apply sign-in settings without Windows event logs");
+        var intel = new CpuIdentity("GenuineIntel", 6, 189, 1, "Intel Core Ultra 7 258V");
+        var amd = new CpuIdentity("AuthenticAMD", 26, 68, 0, "AMD Ryzen 9 9955HX");
+        string[] intelOnly = ["XtuService", "PerfTune", "XTU", "ThrottleStop"];
+        string[] amdOnly = ["AMD Ryzen Master", "RyzenMaster", "AMDRyzenMaster"];
+        string[] shared = ["GHelper", "HandheldCompanion", "Universal x86 Tuning Utility", "Universal X86 Tuning Utility CLI"];
+        foreach (var cpu in new[] { intel, amd })
         {
-            string? reason = SystemInfo.Conflict(candidate => candidate == name);
-            Check(reason?.Contains(name + ".exe", StringComparison.OrdinalIgnoreCase) == true,
-                $"Missing CPU tuning conflict for {name}");
+            foreach (var name in shared.Concat(cpu == intel ? intelOnly : amdOnly))
+            {
+                string? reason = SystemInfo.Conflict(cpu, candidate => candidate == name);
+                Check(reason?.Contains(name + ".exe", StringComparison.OrdinalIgnoreCase) == true,
+                    $"Missing CPU tuning conflict for {name} on {cpu.Vendor}");
+            }
+            Check(SystemInfo.Conflict(cpu, name => (cpu == intel ? amdOnly : intelOnly).Contains(name)) is null,
+                $"Tuners for the other CPU vendor cannot block {cpu.Vendor}");
         }
-        Check(SystemInfo.Conflict(name => name == "UXTU Mini") is null, "Mini must not block itself");
-        Check(SystemInfo.Conflict(_ => throw new UnauthorizedAccessException()) != null,
+        Check(SystemInfo.Conflict(intel, name => name == "UXTU Mini") is null, "Mini must not block itself");
+        Check(SystemInfo.Conflict(intel, _ => throw new UnauthorizedAccessException()) != null,
             "An inaccessible process list must block tuning");
-        Check(SystemInfo.Conflict(name => name == "XtuService")?.Contains("background") == true,
+        Check(SystemInfo.Conflict(intel, name => name == "XtuService")?.Contains("background") == true,
             "Explain why tuning can be blocked even with XTU closed");
 
         string status = SystemInfo.FormatSecurityStatus(2, [1]);

@@ -50,9 +50,9 @@ internal static class IntelReopenCases
         var history = journal.PreviousIntelRequestFor(cpu);
         var exact = new ControlRange(-250, 0, -21) { ExactOffset = true };
         var caps = new Capabilities("Intel", exact, exact, new(40, 100, 85));
-        Draft Display(Capabilities probe, bool review = false)
+        Draft Display(Capabilities probe)
         {
-            var draft = new Draft(probe, true, saved: saved, reviewVoltage: review);
+            var draft = new Draft(probe, true, saved: saved);
             draft.ShowResults(null, false, history);
             return draft;
         }
@@ -66,9 +66,6 @@ internal static class IntelReopenCases
         var drift = Display(caps with { Core = exact with { Current = -22 }, Temperature = new(40, 100, 80) });
         Check(!drift.Voltage.HasResult && drift.Cache.HasResult && !drift.Thermal.HasResult,
             "A changed measurement hides only its own previous verification");
-        var blank = Display(caps, review: true);
-        Check(!blank.Voltage.HasResult && !blank.Cache.HasResult && blank.Thermal.HasResult,
-            "Blank voltage controls awaiting review never inherit a badge");
         journal.Begin(cpu, new(Core: 0));
         journal.Complete(false, [new("Core", Outcome.Verified, "0 mV", VoltageDomain.Core)]);
         var zero = new Draft(caps with { Core = new(-250, 0, 0) }, true, saved: journal.SavedFor(cpu));
@@ -88,7 +85,7 @@ internal static class IntelReopenCases
         string marker = Guid.NewGuid().ToString("N");
         var driver = DriverState.Ready;
         var cpu = new CpuIdentity("GenuineIntel", 6, 158, 10, "Intel Core i7-8750H");
-        var services = new SignInServices(() => new("boot", "logon", true, null), () => false,
+        var services = new SignInServices(() => "logon", () => false,
             () => new("bios", "windows", "package"), (_, _, _) => throw new InvalidOperationException("Unexpected countdown"));
 
         // Only the fake registers and the on-disk journal survive closing Mini.

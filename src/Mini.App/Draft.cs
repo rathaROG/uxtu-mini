@@ -9,7 +9,7 @@ namespace UxtuMini;
 internal sealed class DraftField : INotifyPropertyChanged
 {
     internal DraftField(string title, string unit, ControlRange range, bool temperature = false,
-        int? saved = null, int? lastSent = null, bool review = false, bool cleared = false)
+        int? saved = null, int? lastSent = null, bool cleared = false)
     {
         this.title = title;
         Unit = unit;
@@ -17,10 +17,7 @@ internal sealed class DraftField : INotifyPropertyChanged
         IsTemperature = temperature;
         if (saved is int stored && !range.Allows(stored)) saved = null;
         Saved = saved;
-        bool retest = review && range.Available && !temperature;
-        if (retest)
-            history = "Enter an offset to test";
-        else if (saved is int previous)
+        if (saved is int previous)
         {
             // A rounded mV reading can hide a one-step change in Intel's offset.
             bool rounded = !temperature && previous < 0 && range.Current == previous && !range.ExactOffset;
@@ -34,11 +31,9 @@ internal sealed class DraftField : INotifyPropertyChanged
                 history = $"Saved {Format(previous)} {unit}";
         }
 
-        // A flagged voltage needs explicit input even when the CPU still
-        // reports the previous value. Keep the blank slider at zero.
         // After Reset an unreadable target is unknown. A zero would imply a reading.
-        startsBlank = retest || (temperature || cleared) && range.Available && range.Current is null && saved is null;
-        original = retest ? 0 : saved ?? (range.Current is int n && range.Allows(n) ? n : temperature ? range.Min : 0);
+        startsBlank = (temperature || cleared) && range.Available && range.Current is null && saved is null;
+        original = saved ?? (range.Current is int n && range.Allows(n) ? n : temperature ? range.Min : 0);
         value = original;
         text = startsBlank ? "" : value.ToString(CultureInfo.InvariantCulture);
         Valid = !startsBlank;
@@ -162,30 +157,24 @@ internal sealed class DraftField : INotifyPropertyChanged
 
 internal sealed class Draft
 {
-    private readonly bool voltageNeedsReview;
-
     public Draft(Capabilities caps, bool intel, TuneRequest? lastSent = null, TuneRequest? saved = null,
-        bool reviewVoltage = false, bool? reviewCache = null, bool offsetsCleared = false)
+        bool offsetsCleared = false)
     {
         var core = caps.Core;
         var cache = caps.Cache;
         CanLink = intel && core.Available && cache.Available;
         CacheOnly = intel && !core.Available && cache.Available;
-        bool cacheFlagged = intel && (reviewCache ?? reviewVoltage);
-        voltageNeedsReview = reviewVoltage || cacheFlagged;
         string title = !intel ? "Curve Optimizer" : CacheOnly ? "Cache offset" :
             core.Available ? "Core offset" : "Voltage offset";
         Voltage = new(title, intel ? "mV" : "steps",
             CacheOnly ? cache : core, saved: CacheOnly ? saved?.Cache : saved?.Core,
             lastSent: CacheOnly ? lastSent?.Cache : lastSent?.Core,
-            review: CacheOnly ? cacheFlagged : reviewVoltage, cleared: offsetsCleared);
+            cleared: offsetsCleared);
         Cache = new("Cache offset", "mV", cache, saved: saved?.Cache, lastSent: lastSent?.Cache,
-            review: cacheFlagged, cleared: offsetsCleared);
+            cleared: offsetsCleared);
         Thermal = new("Temperature limit", "°C", caps.Temperature, temperature: true,
             saved: saved?.Temperature, lastSent: lastSent?.Temperature);
-        // Do not infer consent for Cache from a Core retest. The user can
-        // still explicitly link the pair before entering an offset.
-        Split = CanLink && (voltageNeedsReview || core.Current != cache.Current || Voltage.Text != Cache.Text);
+        Split = CanLink && (core.Current != cache.Current || Voltage.Text != Cache.Text);
     }
     public DraftField Voltage { get; }
     public DraftField Cache { get; }
@@ -201,6 +190,33 @@ internal sealed class Draft
             split = value;
             Voltage.SetLinked(CanLink && !split ? Cache : null);
         }
+    }
+
+    // Keep unsent text in memory even if a probe temporarily loses a control.
+    // Bind offsets by domain so a Core edit cannot become a Cache edit on wake.
+    private string? pendingTemperature, pendingCore, pendingCache;
+
+    internal void ForgetUnavailableEdits() => pendingTemperature = pendingCore = pendingCache = null;
+
+    internal void KeepEdits(Draft old)
+    {
+        static string? Restore(DraftField? field, string? text)
+        {
+            if (field?.Range.Available != true) return text;
+            if (text != null) field.Text = text;
+            return null;
+        }
+        var thermal = old.Thermal.Edited ? old.Thermal.Text : old.pendingTemperature;
+        var core = !old.CacheOnly && old.Voltage.Edited ? old.Voltage.Text : old.pendingCore;
+        var cache = old.CacheOnly && old.Voltage.Edited ? old.Voltage.Text :
+            old.Split && old.Cache.Edited ? old.Cache.Text :
+            old.CanLink && !old.Split && old.Voltage.Edited ? old.Voltage.Text : old.pendingCache;
+
+        pendingTemperature = Restore(Thermal, thermal);
+        if (CanLink)
+            Split = old.CanLink ? old.Split : core != null || cache != null || Split;
+        pendingCore = Restore(CacheOnly ? null : Voltage, core);
+        if (!CanLink || Split) pendingCache = Restore(CacheOnly ? Voltage : Cache, cache);
     }
 
     internal void ShowResults(OperationReport? report, bool partialThermal, PreviousIntelRequest? previous)
@@ -235,7 +251,7 @@ internal sealed class Draft
         if (Count != 0 || !IsValid) return null;
         // A previous zero is not permission to replace a BIOS offset on the next boot.
         int? Offset(DraftField field) =>
-            !voltageNeedsReview && field.Saved < 0 && field.NeedsReplay ? field.Saved : null;
+            field.Saved < 0 && field.NeedsReplay ? field.Saved : null;
         int? core = CacheOnly ? null : Offset(Voltage);
         int? cache = CacheOnly || Split || Cache.Saved == Voltage.Saved ? Offset(Cache) : null;
         int? limit = Thermal.NeedsReplay || verifyLimit && core == null && cache == null ? Thermal.Saved : null;

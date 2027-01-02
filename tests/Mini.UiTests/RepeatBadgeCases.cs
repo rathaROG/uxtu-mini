@@ -20,11 +20,9 @@ internal static class RepeatBadgeCases
         var cpu = intel ? new CpuIdentity("GenuineIntel", 6, 158, 10, "Intel Core i7-8750H")
             : new CpuIdentity("AuthenticAMD", 26, 68, 0, "AMD Ryzen 9 9955HX");
         var target = new TuneRequest(84, -8, intel ? -8 : null);
-        var first = new SignInEvidence("boot", "first", true, null);
         string marker = Guid.NewGuid().ToString("N");
         Action? edit = null;
-        // Begin obtains the writable boot marker between the last two
-        // cancellation checks. Read-only preflight uses the separate reader.
+        // The journal gets its writable boot marker just before dispatch.
         var journal = new SessionJournal(null, () => { if (duringBegin) edit?.Invoke(); return marker; },
             () => "tester", () => marker);
         var stub = new IntelStub();
@@ -32,12 +30,14 @@ internal static class RepeatBadgeCases
         ICpuAdapter device = intel ? stub : AmdAdapter.Simulate(cpu, _ => { commands++; return 1u; });
         int Writes() => intel ? stub.Count : commands;
         new TuningSession(device, cpu, journal, () => null).Execute(target);
-        SignInPlan.Approve(journal, cpu, target, device.Probe(), first, "A", reapplySeconds: 5);
+        SignInPlan.Approve(journal, cpu, target, device.Probe(), "first", reapplySeconds: 5);
+        stub.Last = null;
         var ticks = new Queue<TaskCompletionSource>();
         var notices = new List<string>();
-        var services = new SignInServices(() => first with { Logon = "next" }, () => true,
-            () => { if (!duringBegin) edit?.Invoke(); return new("A", "test", "test"); }, (_, _, _) => Task.FromResult(true))
+        var services = new SignInServices(() => "next", () => true,
+            () => new("A", "test", "test"), (_, _, _) => Task.FromResult(true))
         {
+            BeforeAutomaticCheck = () => { if (!duringBegin) edit?.Invoke(); },
             WaitForRepeat = (_, _) => { var tick = new TaskCompletionSource(); ticks.Enqueue(tick); return tick.Task; },
             SimulatedNotification = notices.Add
         };
@@ -60,15 +60,16 @@ internal static class RepeatBadgeCases
             ticks.Dequeue().SetResult();
             edit = null;
             w.Surface.UpdateLayout();
-            Check(w.RepeatStatus.Text == "Stopped" && ticks.Count == 0 && Writes() == sent &&
-                journal.ResetToken(cpu) == before && notices.Count == 0, $"No writes or notifications after {scenario}");
+            int expected = sent + (intel ? 0 : 3);
+            Check(w.RepeatStatus.Text == "Running" && ticks.Count == 1 && Writes() == expected &&
+                journal.LastFor(cpu) == target && notices.Count == 0, $"Only approved values stay in effect after {scenario}");
             Check(w.ThermalRow.Number.Text == "81" && w.DiscardButton.IsEnabled &&
                 w.ThermalRow.ResultBadge.Visibility == Visibility.Collapsed && ShowsBadge(w.VoltageRow, status),
                 $"Only the edited temperature loses its badge after {scenario}");
             w.DiscardButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             w.Surface.UpdateLayout();
             Check(w.ThermalRow.Number.Text == "84" && ShowsBadge(w.ThermalRow, status) && ShowsBadge(w.VoltageRow, status) &&
-                Writes() == sent && ticks.Count == 0, $"Discard restores both original badges after {scenario}");
+                Writes() == expected && ticks.Count == 1, $"Discard restores both original badges after {scenario}");
         }
         finally { w.Exit(); }
     }

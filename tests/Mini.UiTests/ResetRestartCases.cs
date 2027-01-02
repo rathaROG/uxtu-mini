@@ -55,12 +55,12 @@ internal static class ResetRestartCases
             var cpu = new CpuIdentity("AuthenticAMD", 26, 68, 0, "AMD Ryzen 9 9955HX");
             var journal = SessionJournal.Simulated();
             var target = new TuneRequest(83, -8);
-            var now = new SignInEvidence("first", "a", true, null);
+            var now = "a";
             var device = AmdAdapter.Simulate(cpu, _ => { writes++; return 1; });
             journal.Begin(cpu, target);
             journal.Complete(false, [new("Temperature", Outcome.Accepted, "ok"),
                 new("Curve", Outcome.Accepted, "ok", VoltageDomain.Core)]);
-            var plan = SignInPlan.Approve(journal, cpu, target, device.Probe(), now, "A");
+            var plan = SignInPlan.Approve(journal, cpu, target, device.Probe(), now);
             var reset = new ResetServices(_ =>
             {
                 prompts++;
@@ -87,7 +87,7 @@ internal static class ResetRestartCases
             window.SignIn.IsChecked = true;
             if (scenario == "countdown")
             {
-                now = now with { Logon = "b" };
+                now = "b";
                 window.RunSignInAsync(loadControls: true).GetAwaiter().GetResult();
             }
             else
@@ -124,8 +124,8 @@ internal static class ResetRestartCases
         {
             var cpu = new CpuIdentity("AuthenticAMD", 26, 68, 0, "AMD Ryzen 9 9955HX");
             string marker = Guid.NewGuid().ToString("N");
-            var now = new SignInEvidence("first", "a", true, null);
-            var journal = new SessionJournal(null, () => marker, () => "tester") { Evidence = () => now };
+            var now = "a";
+            var journal = new SessionJournal(null, () => marker, () => "tester");
             if (scenario != "pending")
             {
                 journal.Begin(cpu, new(83, -8));
@@ -150,7 +150,7 @@ internal static class ResetRestartCases
             {
                 restarts++;
                 clearedFirst = journal.BlockReason() == null && journal.SavedFor(cpu) == null &&
-                    journal.InterruptedVoltage(cpu) == null && !journal.VoltageNeedsReview(cpu) && journal.OffsetsCleared(cpu);
+                    journal.OffsetsCleared(cpu);
                 return scenario == "unknown" ? Task.FromException(new InvalidOperationException("Restart refused.")) :
                     Task.CompletedTask;
             });
@@ -169,10 +169,9 @@ internal static class ResetRestartCases
                     "A same-boot interrupted request cannot be reset even by invoking the handler directly");
             }
             marker = Guid.NewGuid().ToString("N");
-            now = new("second", "b", false, now.Boot);
+            now = "b";
             window.RefreshAsync().GetAwaiter().GetResult();
-            Check(window.ResetButton.IsEnabled && window.VoltageWarning.Visibility == Visibility.Visible &&
-                journal.VoltageNeedsReview(cpu) && writes == 0, $"{scenario} offers Reset after the crash");
+            Check(window.ResetButton.IsEnabled && writes == 0, $"{scenario} offers Reset on a new boot");
             window.ResetAsync().GetAwaiter().GetResult();
             if (scenario == "changed")
                 Check(prompts == 1 && restarts == 0 && journal.BlockReason() != null &&
@@ -182,17 +181,16 @@ internal static class ResetRestartCases
             {
                 Check(prompts == 1 && restarts == 1 && clearedFirst && writes == 0 &&
                     !window.ResetButton.IsEnabled && !window.ApplyButton.IsEnabled &&
-                    window.VoltageWarning.Visibility == Visibility.Collapsed &&
                     window.VoltageRow.Number.Text == "" && window.ThermalRow.Number.Text == "",
-                    $"{scenario} clears the review before requesting a restart without applying a value");
+                    $"{scenario} clears saved values before requesting a restart without applying a value");
                 if (scenario == "unknown")
                     Check(window.StartupNotice.Text.Contains("Restart refused."), "A restart failure cannot revive the warning");
                 marker = Guid.NewGuid().ToString("N");
-                now = new("third", "c", true, now.Boot);
+                now = "c";
                 window.RefreshAsync().GetAwaiter().GetResult();
-                Check(!journal.VoltageNeedsReview(cpu) && window.VoltageWarning.Visibility == Visibility.Collapsed &&
+                Check(journal.SavedFor(cpu) == null &&
                     !window.ResetButton.IsEnabled && !window.ApplyButton.IsEnabled && writes == 0,
-                    "The review stays cleared on a later clean startup");
+                    "Saved inputs remain empty on a later startup");
             }
             window.Close();
         }

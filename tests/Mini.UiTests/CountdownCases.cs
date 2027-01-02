@@ -32,23 +32,24 @@ internal static class CountdownCases
         }
 
         Check(Advance(10000, 300_000).Sample(310_000, true, false) == true,
-            "Five minutes at Welcome cannot shorten the visible countdown");
+            "Five minutes at Welcome cannot shorten the countdown");
 
         var automatic = Advance(10000);
-        Check(!automatic.Due(11199) && automatic.Due(11200), "Recheck the interactive session at expiry");
-        Check(automatic.Sample(11199, true, false) == null && automatic.RemainingMs == 1, "Ten full visible seconds");
+        Check(automatic.Sample(11199, true, false) == null && automatic.RemainingMs == 1, "Ten full seconds");
         Check(automatic.Sample(11200, true, false) == true, "AMD and Intel both complete without a click");
         Check(Advance(10000, 4800).Sample(14800, true, false) == true, "Pre-render waiting cannot shorten the countdown");
         var lastShift = Advance(10000);
-        Check(lastShift.Sample(11200, true, true) == false && lastShift.SkipReason == null,
-            "Shift wins on the last tick without a warning");
-        var covered = Advance(10000);
-        Check(covered.Sample(11200, false, false) == false && covered.SkipReason?.Contains("visible") == true,
-            "Losing visibility explains the automatic skip");
+        Check(lastShift.Sample(11200, true, true) == false, "Shift wins on the last tick");
+        var locked = Advance(10000);
+        Check(locked.Sample(11200, false, false) == null && locked.Sample(311200, true, false) == null &&
+            locked.RemainingMs == 100 && locked.Sample(311300, true, false) == true,
+            "A lock on the final tick pauses the clock until the desktop is available again");
         var stalled = Advance(9500);
-        Check(stalled.Sample(11200, true, false) == false && stalled.SkipReason?.Contains("interrupted") == true &&
-            stalled.SkipReason != covered.SkipReason, "A stalled dispatcher has a distinct warning");
-        Check(Advance(1000).Sample(1900, true, false) == false, "Non-monotonic time fails closed");
+        Check(stalled.Sample(12600, true, false) == null && stalled.RemainingMs == 500,
+            "A two-second stall consumes at most one small step");
+        for (int tick = 12700; tick < 13100; tick += 100)
+            Check(stalled.Sample(tick, true, false) == null, "A late tick cannot force early approval");
+        Check(stalled.Sample(13100, true, false) == true, "The countdown still finishes after a stall");
 
         var tap = Advance(1000);
         Check(tap.Sample(2200, true, true) == null && tap.Sample(2300, true, false) == null &&
@@ -56,11 +57,12 @@ internal static class CountdownCases
             "Typing capital letters does not cancel the countdown");
         var hold = Advance(1000);
         Check(hold.Sample(2200, true, true) == null && hold.Sample(2700, true, true) == null &&
-            hold.Sample(3200, true, true) == false && hold.Sample(3300, true, false) == false && hold.SkipReason == null,
-            "Hold Shift for one second to cancel without a warning");
+            hold.Sample(3200, true, true) == false && hold.Sample(3300, true, false) == false,
+            "Hold Shift for one second to skip");
         var interrupted = Advance(3000);
-        Check(interrupted.Sample(4200, false, false) == false && interrupted.Sample(11200, true, true) == false &&
-            interrupted.SkipReason == covered.SkipReason, "A late Shift cannot hide the earlier visibility failure");
+        Check(interrupted.Sample(4200, true, true) == null && interrupted.Sample(4300, false, false) == null &&
+            interrupted.Sample(11200, true, true) == null && interrupted.Sample(12200, true, true) == false,
+            "A held Shift must be sampled afresh after unlock");
 
         // The quiet path samples simulated input and a virtual clock. Its last
         // desktop check must run even between regular one-second session checks.
@@ -72,8 +74,9 @@ internal static class CountdownCases
             var decision = SignInCountdown.WaitForShiftAsync(cancel.Token, reasons.Add, () => now,
                 checkSession => scenario switch
                 {
-                    "desktop" => now < 300,
-                    "locked" => !checkSession || now < 10_000,
+                    "desktop" => now < 300 || now >= 1200,
+                    "locked" => !checkSession || now < 10_100 || now >= 10_700,
+                    "exit locked" => false,
                     "error" => throw new InvalidOperationException("Simulated desktop failure"),
                     _ => true
                 },
@@ -86,8 +89,12 @@ internal static class CountdownCases
                 },
                 token =>
                 {
-                    now += scenario switch { "stall" => 501, "locked" => 120, _ => 100 };
-                    if (scenario == "cancel") cancel.Cancel();
+                    now += (scenario, now) switch
+                    {
+                        ("stall", 500) => 2000, ("locked", 500) => 200, _ => 100
+                    };
+                    if (scenario is "cancel" or "exit locked") cancel.Cancel();
+                    if (now > 20_000) throw new InvalidOperationException("The countdown never resumed.");
                     return token.IsCancellationRequested ? Task.FromCanceled(token) : Task.CompletedTask;
                 });
             if (!decision.IsCompleted) throw new InvalidOperationException("The virtual clock should finish synchronously.");
@@ -101,10 +108,13 @@ internal static class CountdownCases
             "One second of Shift skips without a reminder or a warning");
         Check(!Quiet("expiry", out ms) && ms == 10_000 && reasons is [null],
             "Shift at expiry vetoes a quiet reapply");
-        Check(!Quiet("desktop", out ms) && ms == 300 && reasons is [not null] &&
-            !Quiet("locked", out ms) && ms == 10_080 && reasons is [not null],
-            "Quiet countdown checks desktop every tick and session at expiry");
-        foreach (string failure in new[] { "cancel", "stall", "error" })
+        Check(Quiet("desktop", out ms) && ms == 11_000 && reasons.Count == 0,
+            "A secure desktop pauses the quiet countdown");
+        Check(Quiet("locked", out ms) && ms == 10_800 && reasons.Count == 0,
+            "Check the session at expiry, then resume after unlock");
+        Check(Quiet("stall", out ms) && ms == 11_900 && reasons.Count == 0,
+            "A stalled dispatcher extends the quiet countdown");
+        foreach (string failure in new[] { "cancel", "exit locked", "error" })
             Check(!Quiet(failure, out ms) && ms < 1000 && reasons is [not null],
                 $"Quiet countdown stops with one explanation on {failure}");
         return checks;

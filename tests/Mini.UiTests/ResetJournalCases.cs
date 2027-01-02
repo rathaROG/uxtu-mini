@@ -21,7 +21,7 @@ internal static class ResetJournalCases
         var cpu = new CpuIdentity("GenuineIntel", 6, 158, 10, "Intel Core i7-8750H");
         var controls = new Capabilities("Coffee Lake", new(-250, 0, -40) { ExactOffset = true },
             new(-250, 0, -25) { ExactOffset = true }, new(60, 100, 94));
-        var first = new SignInEvidence("first", "logon A", true, null);
+        const string first = "logon A";
         OperationResult thermal = new("Temperature", Outcome.Verified, "ok");
         SessionJournal Open(string user = "owner")
         {
@@ -45,15 +45,10 @@ internal static class ResetJournalCases
         void CheckCleared(string message)
         {
             var cleared = Open();
-            cleared.CheckShutdown(cpu, () => null);
             using var record = JsonDocument.Parse(File.ReadAllText(path));
             var root = record.RootElement;
             Check(root.GetProperty("State").GetString() == "Complete" && root.GetProperty("Operation").GetString() == "Reset" &&
-                root.GetProperty("CoreOrigin").ValueKind == JsonValueKind.Null &&
-                root.GetProperty("CacheOrigin").ValueKind == JsonValueKind.Null &&
-                !root.GetProperty("LegacyCore").GetBoolean() && !root.GetProperty("LegacyCache").GetBoolean() &&
-                !root.GetProperty("PartialThermal").GetBoolean() && cleared.InterruptedVoltage(cpu) == null &&
-                !cleared.VoltageNeedsReview(cpu) && cleared.SavedFor(cpu) == null && cleared.LastFor(cpu) == null &&
+                !root.GetProperty("PartialThermal").GetBoolean() && cleared.SavedFor(cpu) == null && cleared.LastFor(cpu) == null &&
                 cleared.ApprovedFor(cpu) == null && cleared.PausedFor(cpu) == null && cleared.ResetToken(cpu) == null &&
                 cleared.OffsetsCleared(cpu) && !cleared.CanRememberOffsets(cpu), message);
         }
@@ -63,7 +58,7 @@ internal static class ResetJournalCases
             var journal = Open();
             Check(journal.ResetToken(cpu) == null && !File.Exists(path), "An empty journal offers no reset");
             var offsets = new TuneRequest(Core: -40, Cache: -25);
-            SignInPlan.Approve(journal, cpu, offsets, controls, first, "A", fromReadback: true);
+            SignInPlan.Approve(journal, cpu, offsets, controls, first, fromReadback: true);
             string token = Token(journal);
             var other = cpu with { Model = 157 };
             Check(journal.ResetToken(other) == null && Open("other").ResetToken(cpu) == null,
@@ -88,7 +83,7 @@ internal static class ResetJournalCases
             journal.Begin(cpu, offsets);
             journal.Complete(false, [new("Core", Outcome.Verified, "ok", VoltageDomain.Core),
                 new("Cache", Outcome.Verified, "ok", VoltageDomain.Cache)]);
-            var active = SignInPlan.Approve(journal, cpu, saved, controls, first, "A");
+            var active = SignInPlan.Approve(journal, cpu, saved, controls, first);
             Refuse(stale, cpu, token, "A newer successful request invalidates an earlier reset confirmation");
             token = Token(journal);
             Open().PauseReapply(cpu);
@@ -99,7 +94,7 @@ internal static class ResetJournalCases
             journal.Reset(cpu, Token(journal));
             journal = Open();
             Check(journal.PausedFor(cpu) == null && journal.SavedFor(cpu) == null && journal.LastFor(cpu) == null &&
-                journal.ResetToken(cpu) == null && !active.StillApproved(journal, cpu, "A"),
+                journal.ResetToken(cpu) == null && active.ApprovalProblem(journal, cpu) != null,
                 "Reset clears prior-boot settings, paused choices and dispatch history");
 
             foreach (bool unknown in new[] { false, true })
@@ -118,9 +113,8 @@ internal static class ResetJournalCases
                 Refuse(journal, cpu, token, "A previous confirmation cannot clear a different interrupted request");
                 Check(journal.BlockReason() == null && journal.SavedFor(cpu) == new TuneRequest(82),
                     "A restart releases the guard and leaves the prior temperature saved");
-                journal.CheckShutdown(cpu, () => null);
-                Check(journal.InterruptedVoltage(cpu) == attempt && journal.ReviewFor(cpu, VoltageDomain.Core),
-                    "Keep the interrupted offset separate from saved inputs until reset");
+                Check(journal.LastFor(cpu) == null && journal.ApprovedFor(cpu) == null,
+                    "An interrupted offset does not become a current input or sign-in approval");
                 token = Token(journal);
                 Refuse(Open("other"), cpu, token, "An old interruption still belongs to the original account");
                 Refuse(Open(), other, token, "A different CPU cannot erase an interruption");
@@ -161,11 +155,8 @@ internal static class ResetJournalCases
                 ReviewCore = true, ReviewCache = true, LegacyCore = true, LegacyCache = true,
                 CoreOrigin = new { Boot = "a", Marker = marker }, CacheOrigin = new { Boot = "a", Marker = marker } });
             journal = Open();
-            Check(journal.VoltageNeedsReview(cpu) && journal.SavedFor(cpu) == null,
-                "A completed voltage review can outlive its saved targets");
-            journal.Reset(cpu, Token(journal));
-            marker = Guid.NewGuid().ToString("N");
-            CheckCleared("A later boot cannot resurrect a cleared voltage review or legacy migration warning");
+            Check(journal.SavedFor(cpu) == null && journal.ApprovedFor(cpu) == null && journal.ResetToken(cpu) == null,
+                "Obsolete recovery fields alone cannot create a choice, an input or a reset prompt");
 
             var amd = new CpuIdentity("AuthenticAMD", 26, 68, 0, "AMD Ryzen 9 9955HX");
             journal.Begin(amd, new(Core: -8));

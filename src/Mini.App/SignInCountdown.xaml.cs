@@ -17,12 +17,9 @@ internal partial class SignInCountdown : Window
     private readonly DispatcherTimer timer;
     private readonly CancellationToken cancellation;
     private readonly CountdownClock clock = new();
-    private nint handle;
-    private bool shown, rendered, approve, sampledShift;
+    private bool shown, rendered, approve, positioned;
     private const string Cancelled = "The sign-in countdown was cancelled.";
-    private const string DesktopChanged = "The Windows session or input desktop changed during the countdown.";
     private string? skipReason = "The countdown closed before it finished.";
-    private long nextSessionCheck;
     private int displayedSeconds;
 
     // Always called on Mini's UI thread. The caller owns sign-in suppression and the final pre-write checks.
@@ -62,41 +59,45 @@ internal partial class SignInCountdown : Window
         return apply;
     }
 
+    // Keep the existing clock, Shift sampling and Skip button when the user
+    // edits the repeat interval. A quiet countdown has no prompt to update.
+    internal static void UpdateSummary(CancellationToken token, string summary)
+    {
+        if (Application.Current is not { } app) return;
+        foreach (Window window in app.Windows)
+            if (window is SignInCountdown prompt && prompt.cancellation == token)
+                prompt.Targets.Text = summary;
+    }
+
     // With the reminder off, leave the same ten seconds to hold Shift without
-    // creating a window. The input desktop must remain active throughout.
+    // creating a window. Both paths use the same desktop checks and clock.
     internal static Task<bool> WaitForShiftAsync(CancellationToken token, Action<string?> recordSkip)
     {
+        if (Application.Current is not { } app || !app.Dispatcher.CheckAccess() ||
+            app.Dispatcher.HasShutdownStarted || !Environment.UserInteractive)
+        {
+            recordSkip(Cancelled);
+            return Task.FromResult(false);
+        }
         var elapsed = Stopwatch.StartNew();
         return WaitForShiftAsync(token, recordSkip, () => elapsed.ElapsedMilliseconds,
-            checkSession => Application.Current is { } app && app.Dispatcher.CheckAccess() &&
-                !app.Dispatcher.HasShutdownStarted && Environment.UserInteractive && HasInputDesktop() &&
-                (!checkSession || SessionUnlocked() && HasInputDesktop()),
-            static () => GetAsyncKeyState(0x10) < 0, static cancellation => Task.Delay(20, cancellation));
+            InputReady, ShiftHeld, static cancellation => Task.Delay(20, cancellation));
     }
 
     internal static async Task<bool> WaitForShiftAsync(CancellationToken token, Action<string?> recordSkip,
         Func<long> milliseconds, Func<bool, bool> desktopReady, Func<bool> shiftDown, Func<CancellationToken, Task> nextTick)
     {
         var clock = new CountdownClock();
-        long nextSessionCheck = 0;
         string? reason = Cancelled;
         try
         {
             while (!token.IsCancellationRequested)
             {
-                long now = milliseconds();
-                bool checkSession = now >= nextSessionCheck || clock.Due(now);
-                if (!desktopReady(checkSession)) { reason = DesktopChanged; break; }
-                if (checkSession)
-                {
-                    now = milliseconds();
-                    nextSessionCheck = now + 1000;
-                }
-                if (clock.Sample(now, true, shiftDown()) is bool apply)
+                if (clock.Poll(milliseconds(), desktopReady, shiftDown) is bool apply)
                 {
                     if (token.IsCancellationRequested) break;
                     if (apply) return true;
-                    reason = clock.SkipReason == null ? null : "The ten-second wait for Shift was interrupted.";
+                    reason = null;
                     break;
                 }
                 await nextTick(token);
@@ -150,7 +151,7 @@ internal partial class SignInCountdown : Window
     protected override void OnSourceInitialized(EventArgs e)
     {
         base.OnSourceInitialized(e);
-        handle = new WindowInteropHelper(this).Handle;
+        var handle = new WindowInteropHelper(this).Handle;
         const int extended = -20, styles = 0x08000000 | 0x80; // WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW
         SetWindowLongW(handle, extended, GetWindowLongW(handle, extended) | styles);
         if ((GetWindowLongW(handle, extended) & styles) != styles)
@@ -180,51 +181,30 @@ internal partial class SignInCountdown : Window
             }
             if (!shown)
             {
-                // The initial desktop wait is complete. A subsequent lock or
-                // desktop switch cancels this attempt instead of restarting it.
-                if (!DesktopReady()) { Finish(false, DesktopChanged); return; }
+                if (!DesktopReady()) return;
                 if (!Position()) { Finish(false, "The countdown did not fit on the screen."); return; }
                 if (cancellation.IsCancellationRequested) { Finish(false, Cancelled); return; }
                 shown = true;
-                elapsed.Start(); // Render deadline only. Visible time starts at the first exposed frame.
+                elapsed.Start();
                 Show();
                 return;
             }
-            if (!HasInputDesktop()) { Finish(false, DesktopChanged); return; }
-            if (!rendered)
-            {
-                if (elapsed.ElapsedMilliseconds > 5000) Finish(false, "The countdown did not appear within five seconds.");
-                return;
-            }
-
-            // The input desktop can change during UAC or lock. Also reject disconnected sessions.
-            long now = elapsed.ElapsedMilliseconds;
-            if (now >= nextSessionCheck || clock.Due(now))
-            {
-                if (!SessionUnlocked() || !HasInputDesktop()) { Finish(false, DesktopChanged); return; }
-                now = elapsed.ElapsedMilliseconds;
-                nextSessionCheck = now + 1000;
-            }
+            if (!rendered) return;
 
             // Account for wrapping and DPI differences between pre-measure and the actual window.
-            if (!sampledShift)
+            if (!positioned)
             {
                 var area = SystemParameters.WorkArea;
                 Left = area.Left + (area.Width - ActualWidth) / 2;
                 Top = area.Top + 16;
+                positioned = true;
             }
-            bool available = IsVisible && IsEnabled && !IsActive && WindowState == WindowState.Normal && Topmost &&
-                SystemParameters.WorkArea.Contains(new Rect(Left, Top, ActualWidth, ActualHeight)) &&
-                Exposed(Seconds) && Exposed(Targets) && Exposed(SkipButton) &&
-                (AmdNotice.Visibility == Visibility.Collapsed || Exposed(AmdNotice));
-            // Ignore incidental Shift taps while typing. A held key still vetoes
-            // the final tick, even when pressed just before the deadline.
-            bool shift = GetAsyncKeyState(0x10) < 0;
-            // Start the ten seconds only after confirming the first rendered position and Skip hit target.
-            if (!sampledShift) now = elapsed.ElapsedMilliseconds;
-            sampledShift = true;
-            bool? result = clock.Sample(now, available, shift);
-            if (result.HasValue) { Finish(result.Value, clock.SkipReason); return; }
+            // A different startup window can cover the prompt. Shift still works.
+            if (clock.Poll(elapsed.ElapsedMilliseconds, InputReady, ShiftHeld) is bool apply)
+            {
+                Finish(apply, null);
+                return;
+            }
             UpdateClock();
         }
         catch (Exception ex)
@@ -232,13 +212,6 @@ internal partial class SignInCountdown : Window
             Trace.WriteLine(ex.Message);
             Finish(false, "Mini could not verify the sign-in countdown.");
         }
-    }
-
-    private bool Exposed(FrameworkElement element)
-    {
-        if (!element.IsVisible || element.ActualWidth <= 0 || element.ActualHeight <= 0) return false;
-        var point = element.PointToScreen(new Point(element.ActualWidth / 2, element.ActualHeight / 2));
-        return WindowFromPoint(new ScreenPoint { X = (int)point.X, Y = (int)point.Y }) == handle;
     }
 
     private void UpdateClock()
@@ -267,42 +240,58 @@ internal partial class SignInCountdown : Window
         }
     }
 
-    // An unresponsive dispatcher or a sleep interval cannot count as visible time.
+    // Count interactive desktop time only. A late tick adds at most a small step.
     internal sealed class CountdownClock
     {
         internal const int DurationSeconds = 10;
-        private long first = -1, last, shiftSince = -1;
+        private long last = -1, shiftSince = -1, nextSessionCheck;
         private bool? decision;
-        internal string? SkipReason { get; private set; }
         internal long RemainingMs { get; private set; } = DurationSeconds * 1000L;
 
+        private long Step(long nowMs) => last < 0 ? 0 : Math.Clamp(nowMs - last, 0, 100);
 
-        internal bool Due(long nowMs) => first >= 0 && nowMs - first >= DurationSeconds * 1000L;
-
-        internal bool? Sample(long nowMs, bool visible, bool shift)
+        internal bool? Poll(long nowMs, Func<bool, bool> desktopReady, Func<bool> shiftDown)
         {
             if (decision.HasValue) return decision;
-            if (!visible || nowMs < last || (first >= 0 && nowMs - last > 500))
+            if (last < 0 && nowMs < nextSessionCheck) return null;
+            bool checkSession = nowMs >= nextSessionCheck || Step(nowMs) >= RemainingMs;
+            if (!desktopReady(checkSession))
             {
-                SkipReason = !visible ? "The countdown was covered or no longer fully visible."
-                    : "The countdown was interrupted and could not confirm ten visible seconds.";
-                return decision = false;
+                nextSessionCheck = nowMs + 250;
+                return Sample(nowMs, false, false);
             }
+            if (checkSession) nextSessionCheck = nowMs + 1000;
+            return Sample(nowMs, true, shiftDown());
+        }
+
+        internal bool? Sample(long nowMs, bool desktopReady, bool shift)
+        {
+            if (decision.HasValue) return decision;
+            if (!desktopReady)
+            {
+                last = shiftSince = -1;
+                return null;
+            }
+            RemainingMs = Math.Max(0, RemainingMs - Step(nowMs));
+            last = nowMs;
+            // Ignore incidental Shift taps, but always let Shift win on the last tick.
             if (!shift) shiftSince = -1;
             else
             {
                 if (shiftSince < 0) shiftSince = nowMs;
-                if (nowMs - shiftSince >= 1000 || Due(nowMs)) return decision = false;
+                if (nowMs - shiftSince >= 1000 || RemainingMs == 0) return decision = false;
             }
-            if (first < 0) first = nowMs;
-            last = nowMs;
-            RemainingMs = Math.Max(0, DurationSeconds * 1000L - (nowMs - first));
             if (RemainingMs == 0) return decision = true;
             return null;
         }
     }
 
     internal static bool DesktopReady() => HasInputDesktop() && SessionUnlocked();
+
+    private static bool InputReady(bool checkSession) =>
+        HasInputDesktop() && (!checkSession || SessionUnlocked() && HasInputDesktop());
+
+    private static bool ShiftHeld() => GetAsyncKeyState(0x10) < 0;
 
     private static bool HasInputDesktop() =>
         GetUserObjectInformationW(GetThreadDesktop(GetCurrentThreadId()), 6 /* UOI_IO */,
@@ -322,7 +311,6 @@ internal partial class SignInCountdown : Window
         finally { WTSFreeMemory(buffer); }
     }
 
-    [StructLayout(LayoutKind.Sequential)] private struct ScreenPoint { public int X, Y; }
     [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
     [DllImport("user32.dll")] private static extern nint GetThreadDesktop(uint threadId);
     [DllImport("user32.dll", ExactSpelling = true)]
@@ -330,7 +318,6 @@ internal partial class SignInCountdown : Window
     [DllImport("user32.dll", ExactSpelling = true)] private static extern int GetWindowLongW(nint hwnd, int index);
     [DllImport("user32.dll", ExactSpelling = true)] private static extern int SetWindowLongW(nint hwnd, int index, int value);
     [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
-    [DllImport("user32.dll")] private static extern nint WindowFromPoint(ScreenPoint point);
     [DllImport("wtsapi32.dll", ExactSpelling = true)]
     private static extern bool WTSQuerySessionInformationW(nint server, int session, int infoClass, out nint buffer, out int size);
     [DllImport("wtsapi32.dll")] private static extern void WTSFreeMemory(nint buffer);

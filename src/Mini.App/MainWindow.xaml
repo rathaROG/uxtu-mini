@@ -70,9 +70,6 @@
         </Border>
         <TextBlock x:Name="StartupNotice" Style="{StaticResource Soft}" Margin="2,0,2,7" Visibility="Collapsed"
                    AutomationProperties.LiveSetting="Polite"/>
-        <TextBlock x:Name="VoltageWarning" Style="{StaticResource Soft}" Margin="2,0,2,12" Visibility="Collapsed"
-                   AutomationProperties.LiveSetting="Polite" Foreground="{DynamicResource WarningBrush}"
-                   Text=""/>
         <Border Style="{StaticResource Panel}" x:Name="EditPanel" Grid.IsSharedSizeScope="True" Visibility="Collapsed">
           <StackPanel>
             <local:FieldView x:Name="VoltageRow"/>

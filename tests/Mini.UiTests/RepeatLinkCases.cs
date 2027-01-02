@@ -19,13 +19,12 @@ internal static class RepeatLinkCases
     {
         var cpu = new CpuIdentity("GenuineIntel", 6, 94, 3, "Intel Core i7-6700HQ");
         var target = new TuneRequest(84, -8, linked ? -8 : -12);
-        var first = new SignInEvidence("boot", "first", true, null);
         var journal = SessionJournal.Simulated();
         var device = new IntelStub();
         new TuningSession(device, cpu, journal, () => null).Execute(target);
-        SignInPlan.Approve(journal, cpu, target, device.Probe(), first, "A", reapplySeconds: 5);
+        SignInPlan.Approve(journal, cpu, target, device.Probe(), "first", reapplySeconds: 5);
         var ticks = new Queue<TaskCompletionSource>();
-        var services = new SignInServices(() => first with { Logon = "next" }, () => true,
+        var services = new SignInServices(() => "next", () => true,
             () => new("A", "test", "test"), (_, _, _) => Task.FromResult(true))
         {
             WaitForRepeat = (_, _) => { var tick = new TaskCompletionSource(); ticks.Enqueue(tick); return tick.Task; }
@@ -49,10 +48,9 @@ internal static class RepeatLinkCases
                 w.ReapplyVoltageValue.Text == (linked ? "−8 mV" : "Core −8 mV  ·  Cache −12 mV"),
                 "The sign-in card groups equal offsets and explicitly identifies different Intel targets");
 
-            // Drift forces a write unless the click arrives in preflight.
+            // Only temperature has drifted. Linking affects the editor alone.
             // The second driver check runs during the post-write refresh.
-            var drifted = target with { Temperature = 99 };
-            device.Last = drifted;
+            device.Last = target with { Temperature = 99 };
             int checks = 0;
             onCheck = () => { if (++checks == (afterWrite ? 2 : 1)) link.IsChecked = !linked; };
             ticks.Dequeue().SetResult();
@@ -60,9 +58,10 @@ internal static class RepeatLinkCases
             string scenario = $"{(linked ? "Unlink" : "Link")} during repeat {(afterWrite ? "refresh" : "preflight")}";
             Check(link.IsChecked == !linked && w.CachePanel.Visibility == (linked ? Visibility.Visible : Visibility.Collapsed) &&
                 !w.DiscardButton.IsEnabled, $"{scenario} takes effect on the first click without editing offsets");
-            Check(ticks.Count == 0 && w.RepeatStatus.Text == "Stopped" && journal.ApprovedFor(cpu) == plan &&
-                journal.SavedFor(cpu) == target && device.Count == sent + (afterWrite ? 1 : 0) &&
-                device.Last == (afterWrite ? target : drifted), $"{scenario} stops repeats and never writes new values");
+            Check(ticks.Count == 1 && w.RepeatStatus.Text == "Running" && journal.ApprovedFor(cpu) == plan &&
+                journal.SavedFor(cpu) == target && device.Count == sent + 1 &&
+                device.LastRequest == new TuneRequest(84) && device.Last == target,
+                $"{scenario} restores only the approved limit and keeps the schedule alive");
             Check(w.ReapplyVoltageValue.Text == (linked ? "Core −8 mV  ·  Cache −8 mV" : "Core −8 mV  ·  Cache −12 mV"),
                 $"{scenario} does not imply a change to the approved targets");
         }

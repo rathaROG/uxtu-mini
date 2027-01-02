@@ -65,9 +65,9 @@ internal static class Program
         CoffeeLakeVoltageFailure();
         SavedThermalAfterVoltageFailure();
         ManualSavedValues();
-        VerifyAfterShutdown();
-        AmdAfterShutdown();
+        AmdSavedSelection();
         IntelTemperatureOnly();
+        TemperatureWithoutHistory();
         SignInFlow();
         WelcomeScreen();
         CloseDuringCountdown();
@@ -91,7 +91,6 @@ internal static class Program
         checks += FrameOwnerCases.Run();
         checks += SavedInputsCases.Run();
         checks += CountdownCases.Run();
-        checks += SignInEvidenceCases.Run();
         checks += LegacyUpgradeCases.Run();
         checks += SignInPlanCases.Run();
         checks += ApprovalUpgradeCases.Run();
@@ -924,7 +923,7 @@ internal static class Program
                 "Invalid edits can still be discarded");
             Click(w.DiscardButton);
             Check(w.ThermalRow.Number.Text == "85" && w.DiscardButton.Visibility == Visibility.Collapsed &&
-                ShowsBadge(w.ThermalRow, "Verified") && adapter.Count == 1, "Discard restores the applied limit locally");
+                ShowsBadge(w.ThermalRow, "Verified") && adapter.Count == 2, "Discard restores the applied limit locally");
             w.VoltageRow.LinkSwitch.IsChecked = false;
             Draw(w, "home-split-compact", width: 460);
             Check(w.Height == 680 && w.Home.ScrollableHeight == 0 && w.CachePanel.Visibility == Visibility.Visible,
@@ -967,7 +966,7 @@ internal static class Program
                 Click(w.DetailsToggle);
                 w.Navigate(null);
                 w.VoltageRow.LinkSwitch.IsChecked = false;
-                Check(w.Height == height && w.Footer.Visibility == Visibility.Visible && adapter.Count == 1,
+                Check(w.Height == height && w.Footer.Visibility == Visibility.Visible && adapter.Count == 2,
                     $"Returning Home and splitting preserves the {height} pixel window");
                 w.VoltageRow.LinkSwitch.IsChecked = true;
             }
@@ -1204,7 +1203,7 @@ internal static class Program
         var calls = new List<AmdCommand>();
         string boot = Guid.NewGuid().ToString("N");
         var journal = new SessionJournal(null, () => boot, () => "tester");
-        var evidence = new SignInEvidence("first", "logon A", true, null);
+        var evidence = "logon A";
         int prompts = 0;
         var services = new SignInServices(() => evidence, () => true, () => new("bios", "windows", "package"),
             (summary, _, unverified) =>
@@ -1260,7 +1259,7 @@ internal static class Program
 
         calls.Clear();
         boot = Guid.NewGuid().ToString("N");
-        evidence = new SignInEvidence("second", "logon B", true, evidence.Boot);
+        evidence = "logon B";
         w = Open(true);
         Draw(w, "ryzen-ai-450-saved", width: 460);
         Check(w.ThermalRow.Number.Text == "82" && calls.Count == 0, "Ryzen AI remembers the target before sign-in replay");
@@ -1276,7 +1275,7 @@ internal static class Program
         foreach (var reply in new uint[] { 0xFF, 0 })
         {
             int calls = 0;
-            using var fake = AmdAdapter.Simulate(cpu, _ => ++calls == 1 ? 1u : reply);
+            using var fake = AmdAdapter.Simulate(cpu, _ => ++calls == 2 ? reply : 1u);
             var w = new MainWindow(new Preferences { Theme = "Dark" }, false, cpu, fake);
             w.RefreshAsync().GetAwaiter().GetResult();
             Draw(w, "home");
@@ -1284,10 +1283,10 @@ internal static class Program
             w.ThermalRow.Number.Text = "85";
             w.ApplyDraftAsync().GetAwaiter().GetResult();
             Draw(w, reply == 0 ? "amd-unknown" : "amd-partial", 720, 460);
-            Check(calls == 2 && !w.ResetButton.IsEnabled, "A skipped curve and partial temperature create no resettable values");
-            Check(ShowsBadge(w.VoltageRow, "Skipped") && ShowsBadge(w.ThermalRow, reply == 0 ? "Unknown" : "Failed") &&
+            Check(calls == (reply == 0 ? 2 : 3) && w.ResetButton.IsEnabled == (reply != 0), "A definite temperature rejection allows independent voltage");
+            Check(ShowsBadge(w.VoltageRow, reply == 0 ? "Skipped" : "Accepted") && ShowsBadge(w.ThermalRow, reply == 0 ? "Unknown" : "Failed") &&
                 w.ThermalRow.NoteText.Text.Contains("part", StringComparison.OrdinalIgnoreCase),
-                "A partial AMD temperature request identifies the failed or unknown step and skipped voltage");
+                "AMD voltage proceeds only after a definite temperature result");
             if (reply == 0)
                 Check(w.DriverAdvice.Visibility == Visibility.Visible && w.DriverAdvice.Text.Contains("Restart Windows") &&
                     !w.ThermalRow.NoteText.Text.Contains("Restart Windows") &&
@@ -1459,7 +1458,7 @@ internal static class Program
             else if (reg == 0x150 && value == 0x80000011F34185DDUL) hardware.Add("Core");
             else if (reg != 0x150 || (byte)(value >> 32) != 0x10) throw new InvalidOperationException();
         });
-        var services = new SignInServices(() => new("boot", "logon", true, null), () => true,
+        var services = new SignInServices(() => "logon", () => true,
             () => new("E16Q4IMS.118", "windows", "2.2.0.0"), (_, _, _) => throw new InvalidOperationException());
         var w = new MainWindow(new Preferences { Theme = "Dark", ColorVibe = "Frost Nova" }, false, cpu,
             adapter, simulatedJournal: journal, simulatedSignIn: services,
@@ -1476,8 +1475,9 @@ internal static class Program
             w.ThermalRow.Number.Text == "80" && w.ApplyButton.Content.Equals("Apply 80 °C") &&
             w.ApplyButton.IsEnabled && w.Status.Text.Contains("95 °C"),
             "A failed voltage request leaves an explicit temperature-only action for the saved 80 °C");
-        Check(!w.ReapplyTemperature.IsEnabled && !w.ReapplyVoltage.IsEnabled &&
-            w.ReapplyHelp.Text.Contains("Confirm the saved limit"), "Home points to manual temperature verification");
+        EnableReapply(w);
+        Check(w.ReapplyTemperature.IsEnabled && !w.ReapplyVoltage.IsEnabled,
+            "A failed voltage request cannot remove the previously verified limit");
         w.Navigate("Settings");
         Draw(w, "gs65-queries-compact", width: 460);
         string diagnostic = SelectDetails(w);
@@ -1504,9 +1504,8 @@ internal static class Program
             w.ReapplyTemperature.IsChecked == false, "Successful temperature-only apply restores just its opt-in");
         w.VoltageRow.Number.Text = "-100";
         Click(w.ApplyButton);
-        Check(hardware.SequenceEqual(["Core", "Temperature", "Core"]) &&
-            w.ApplyButton.Content.Equals("Apply 80 °C"), "Can confirm an already active limit after a later failure");
-        Click(w.ApplyButton);
+        Check(hardware.SequenceEqual(["Core", "Temperature", "Core"]) && !w.ApplyButton.IsEnabled,
+            "A later voltage failure does not force the user to confirm an unchanged temperature");
         EnableReapply(w);
         Check(!w.ApplyButton.IsEnabled && hardware.Count == 3 && w.ReapplyTemperature.IsEnabled,
             "An already matching limit is verified without another hardware change");
@@ -1575,7 +1574,7 @@ internal static class Program
                 Click(w.DiscardButton);
                 w.Surface.UpdateLayout();
                 Check(w.VoltageRow.Number.Text == "-10" && ShowsBadge(w.VoltageRow, "Verified") &&
-                    ShowsBadge(w.ThermalRow, "Verified") && adapter.Count == 1,
+                    ShowsBadge(w.ThermalRow, "Verified") && adapter.Count == 2,
                     "Discard restores the linked result without writing again");
                 w.ThermalRow.Number.SetCurrentValue(TextBox.TextProperty, "83");
                 w.Surface.UpdateLayout();
@@ -1584,7 +1583,7 @@ internal static class Program
                 Click(w.DiscardButton);
                 w.Surface.UpdateLayout();
                 Check(w.ThermalRow.Number.Text == "82" && ShowsBadge(w.ThermalRow, "Verified") &&
-                    ShowsBadge(w.VoltageRow, "Verified") && !w.ApplyButton.IsEnabled && adapter.Count == 1,
+                    ShowsBadge(w.VoltageRow, "Verified") && !w.ApplyButton.IsEnabled && adapter.Count == 2,
                     "Discard restores the temperature result without a pending edit");
             }
             var original = calls.ToArray();
@@ -1624,7 +1623,7 @@ internal static class Program
             }
             Click(w.ApplyButton);
             Check(!w.ApplyButton.IsEnabled && journal.LastFor(cpu) == saved &&
-                (intel ? adapter.Count == 1 && adapter.Last == saved : calls.SequenceEqual(original)),
+                (intel ? adapter.Count == 2 && adapter.Last == saved : calls.SequenceEqual(original)),
                 "One manual click after restart restores the exact saved domains");
 
             w.HandlePowerChangeAsync(PowerModes.Suspend).GetAwaiter().GetResult();
@@ -1632,89 +1631,30 @@ internal static class Program
             Check(w.ApplyButton.IsEnabled && w.ApplyButton.Content.Equals("Apply saved") &&
                 w.StartupNotice.Visibility == Visibility.Visible &&
                 w.ResetButton.IsEnabled &&
-                (intel ? adapter.Count == 1 : calls.SequenceEqual(original) &&
+                (intel ? adapter.Count == 2 : calls.SequenceEqual(original) &&
                     ((DraftField)w.VoltageRow.DataContext).Note!.Contains("unknown")),
                 "Resume reports a lost or uncertain target without reapplying");
             w.ThermalRow.Number.Text = "120";
             w.ApplyDraftAsync().GetAwaiter().GetResult();
-            Check(!w.ApplyButton.IsEnabled && (intel ? adapter.Count == 1 : calls.SequenceEqual(original)),
+            Check(!w.ApplyButton.IsEnabled && (intel ? adapter.Count == 2 : calls.SequenceEqual(original)),
                 "Invalid edits never fall back to saved values");
             w.ThermalRow.Number.Text = "83";
             Check(w.ApplyButton.Content.Equals("Apply") && w.Status.Text == "1 change",
                 "A pending temperature edit takes priority over both saved targets");
             Click(w.ApplyButton);
-            Check((intel ? adapter.Count == 2 && adapter.Last == new TuneRequest(83) :
+            Check((intel ? adapter.Count == 3 && adapter.LastRequest == new TuneRequest(83) :
                 calls.Count == 5 && calls.Skip(3).All(c => c.Argument == 83)) &&
                 w.ApplyButton.Content.Equals("Apply saved") && !w.Status.Text.Contains("°C"),
                 "Temperature alone is sent and the saved voltage remains available separately");
             Click(w.ApplyButton);
-            Check(intel ? adapter.Count == 3 && adapter.Last == new TuneRequest(Core: -10, Cache: -10) :
+            Check(intel ? adapter.Count == 4 && adapter.LastRequest == new TuneRequest(Core: -10, Cache: -10) :
                 calls.Count == 6 && calls[^1] == original[^1] && !w.ApplyButton.IsEnabled,
                 "Reapplying voltage leaves the newly confirmed temperature alone");
             w.Close();
         }
     }
 
-    private static void VerifyAfterShutdown()
-    {
-        var caps = new Capabilities("Intel", new(-250, 0, 0), new(-250, 0, 0), new(40, 100, 100));
-        var split = new Draft(caps, true, saved: new(82, -80, -60), reviewVoltage: false, reviewCache: true);
-        Check(split.Split && split.Voltage.Text == "-80" && split.Cache.AwaitingInput &&
-            split.SavedRequest(false) == new TuneRequest(82),
-            "A flagged Cache starts blank and keeps the saved temperature action independent of voltage");
-        split.Voltage.Text = "-75";
-        Check(split.Build() == new TuneRequest(Core: -75), "Editing Core does not include a flagged Cache");
-        var cacheOnly = new Draft(caps with { Core = ControlRange.Disabled("locked") }, true,
-            saved: new(Cache: -60), reviewCache: true);
-        Check(cacheOnly.Voltage.AwaitingInput && cacheOnly.SavedRequest(false) == null,
-            "A flagged Cache in the primary row cannot be replayed");
-        cacheOnly.Voltage.Text = "-60";
-        Check(cacheOnly.Build() == new TuneRequest(Cache: -60), "Explicit Cache retest uses the correct domain");
-
-        var cpu = new CpuIdentity("GenuineIntel", 6, 158, 10, "Intel Core i7-8750H");
-        string boot = Guid.NewGuid().ToString("N");
-        var journal = new SessionJournal(null, () => boot, () => "tester");
-        var offsets = new TuneRequest(Core: -80, Cache: -80);
-        journal.Begin(cpu, offsets);
-        journal.Complete(false, [new("Core", Outcome.Verified, "-80", VoltageDomain.Core),
-            new("Cache", Outcome.Verified, "-80", VoltageDomain.Cache)]);
-        boot = Guid.NewGuid().ToString("N");
-        var services = new SignInServices(() => new("next", "logon", false, "previous"), () => true,
-            () => new("bios", "windows", "package"), (_, _, _) => throw new InvalidOperationException());
-        int writes = 0;
-        var adapter = new IntelAdapter(cpu, reg => reg switch
-        {
-            0x150 => unchecked((uint)(-82 << 21)), 0xCE => 1UL << 30, 0x1A2 => 100UL << 16,
-            _ => throw new InvalidOperationException()
-        }, (reg, command) =>
-        {
-            if (reg != 0x150 || (byte)(command >> 32) != 0x10) writes++;
-        });
-        var w = new MainWindow(new Preferences(), false, cpu, adapter,
-            simulatedJournal: journal, simulatedSignIn: services);
-        w.SignIn.IsChecked = true;
-        w.RefreshAsync().GetAwaiter().GetResult();
-        Draw(w, "voltage-review", 850, 460);
-        Check(w.VoltageWarning.Visibility == Visibility.Visible && !w.ReapplyVoltage.IsEnabled &&
-            !w.ApplyButton.IsEnabled && !w.DiscardButton.IsEnabled && w.VoltageRow.LinkSwitch.IsChecked == false &&
-            w.VoltageRow.Number.Text == "" && w.CacheRow.Number.Text == "" &&
-            ((DraftField)w.VoltageRow.DataContext).Range.Current == -80 && writes == 0,
-            "Matching Intel readback cannot prefill either flagged domain after a crash");
-        w.VoltageRow.LinkSwitch.IsChecked = true;
-        Check(!w.ApplyButton.IsEnabled, "Linking alone cannot restore a flagged pair");
-        w.VoltageRow.Number.Text = "-80";
-        Check(w.ApplyButton.IsEnabled && w.ApplyButton.Content.Equals("Apply") && w.DiscardButton.IsEnabled,
-            "Retyping the exact offset after explicitly linking creates an ordinary manual edit");
-        Click(w.ApplyButton);
-        EnableReapply(w);
-        Check(journal.LastFor(cpu) == offsets && !journal.VoltageNeedsReview(cpu) && writes == 0 &&
-            !w.ApplyButton.IsEnabled && w.VoltageWarning.Visibility == Visibility.Collapsed &&
-            w.ReapplyVoltage.IsEnabled && w.ReapplyVoltage.IsChecked == false,
-            "Manual verification checks matching offsets without a write or automatic approval");
-        w.Close();
-    }
-
-    private static void AmdAfterShutdown()
+    private static void AmdSavedSelection()
     {
         var cpu = new CpuIdentity("AuthenticAMD", 26, 68, 0, "AMD Ryzen 9 9955HX 16-Core Processor");
         string boot = Guid.NewGuid().ToString("N");
@@ -1724,7 +1664,7 @@ internal static class Program
         journal.Complete(false, [new("Tctl", Outcome.Accepted, "83"), new("cHTC", Outcome.Accepted, "83"),
             new("Curve", Outcome.Accepted, "-8", VoltageDomain.Core)]);
         boot = Guid.NewGuid().ToString("N");
-        var services = new SignInServices(() => new("next", "logon", false, "previous"), () => true,
+        var services = new SignInServices(() => "logon", () => true,
             () => new("bios", "windows", "package"), (_, _, _) => throw new InvalidOperationException());
         var calls = new List<AmdCommand>();
         var adapter = AmdAdapter.Simulate(cpu, command => { calls.Add(command); return 1; });
@@ -1734,29 +1674,13 @@ internal static class Program
             simulatedJournal: journal, simulatedSignIn: services);
         w.SignIn.IsChecked = true;
         w.RefreshAsync().GetAwaiter().GetResult();
-        Draw(w, "amd-voltage-review", 725, 460);
-        Check(w.VoltageWarning.Visibility == Visibility.Visible && w.VoltageRow.Number.Text == "" &&
-            w.VoltageRow.Track.Value == 0 && !w.ReapplyVoltage.IsEnabled &&
-            w.ApplyButton.Content.Equals("Apply 83 °C") && w.ApplyButton.ToolTip?.ToString() == "83 °C" &&
-            w.ApplyButton.IsEnabled && !w.DiscardButton.IsEnabled && calls.Count == 0,
-            "A flagged AMD curve is absent from both the default action and its confirmation preview");
-        w.VoltageRow.Number.Text = "-5";
-        Click(w.DiscardButton);
-        Check(w.VoltageRow.Number.Text == "" && w.ApplyButton.Content.Equals("Apply 83 °C"),
-            "Discard returns to an empty offset and a temperature-only action");
-        Click(w.ApplyButton);
-        Check(calls.SequenceEqual([new AmdCommand("MP1", 0x3F, 83), new AmdCommand("RSMU", 0x59, 83)]) &&
-            journal.VoltageNeedsReview(cpu) && journal.LastFor(cpu) == new TuneRequest(83) &&
-            !w.ReapplyVoltage.IsEnabled && !w.ApplyButton.IsEnabled && w.VoltageRow.Number.Text == "",
-            "Restoring temperature neither sends nor clears the flagged AMD voltage");
-        w.VoltageRow.Number.Text = "-8";
-        Check(w.ApplyButton.IsEnabled && w.ApplyButton.Content.Equals("Apply"), "A typed offset can be retested");
+        Draw(w, "amd-saved-selection", 725, 460);
+        Check(w.VoltageRow.Number.Text == "-8" && w.ThermalRow.Number.Text == "83" &&
+            w.ApplyButton.IsEnabled && calls.Count == 0, "A new boot keeps saved values without sending them");
         Click(w.ApplyButton);
         EnableReapply(w);
-        Check(calls.Count == 3 && calls[^1] == new AmdCommand("RSMU", 0x07, 0xFFFF8) &&
-            !journal.VoltageNeedsReview(cpu) && journal.LastFor(cpu) == saved &&
-            w.ReapplyVoltage.IsEnabled && w.ReapplyVoltage.IsChecked == false && !w.ApplyButton.IsEnabled,
-            "Only explicit successful voltage input clears the review without arming sign-in");
+        Check(calls.Count == 3 && w.ReapplyVoltage.IsEnabled && w.ReapplyTemperature.IsEnabled,
+            "The two confirmed controls remain selectable");
         Set(w.ReapplyTemperature, true);
         Set(w.ReapplyVoltage, true);
         Set(w.ReapplySwitch, false);
@@ -1796,6 +1720,73 @@ internal static class Program
 
     // The entire transport is in memory. Even a read of the OC mailbox is
     // unexpected on a temperature-only processor, including during sign-in.
+    private static void TemperatureWithoutHistory()
+    {
+        var cpu = new CpuIdentity("GenuineIntel", 6, 0xBD, 1, "Intel Core Ultra 7 258V");
+        string boot = Guid.NewGuid().ToString("N");
+        string logon = "user";
+        var journal = new SessionJournal(null, () => boot, () => "tester");
+        const ulong factory = 100UL << 16;
+        ulong target = factory;
+        int unexpected = 0, writes = 0, prompts = 0, diagnostics = 0;
+        var services = new SignInServices(() => logon, () => true,
+            () => { diagnostics++; throw new IOException("No firmware information"); },
+            (summary, _, _) => { prompts++; return Task.FromResult(summary == "85 °C"); });
+        MainWindow Open(bool startup)
+        {
+            var device = new IntelAdapter(cpu, reg =>
+            {
+                if (reg == 0xCE) return 1UL << 30;
+                if (reg == 0x1A2) return target;
+                unexpected++;
+                throw new InvalidOperationException("Unexpected voltage access");
+            }, (reg, value) =>
+            {
+                if (reg != 0x1A2) unexpected++;
+                writes++;
+                target = value;
+            });
+            var window = new MainWindow(new Preferences(), startup, cpu, device,
+                simulatedJournal: journal, simulatedSignIn: services);
+            window.SignIn.IsChecked = true;
+            return window;
+        }
+
+        var w = Open(false);
+        w.RefreshAsync().GetAwaiter().GetResult();
+        ((DraftField)w.ThermalRow.DataContext).Text = "85";
+        w.ApplyDraftAsync().GetAwaiter().GetResult();
+        EnableReapply(w);
+        Set(w.ReapplyTemperature, true);
+        Check(journal.ApprovedFor(cpu)?.Targets == new TuneRequest(85) && writes == 1 && diagnostics == 1,
+            "The 258V can approve a verified 85 °C limit with unreadable BIOS information");
+        w.Close();
+
+        // No shutdown events or previous startup records exist in this fixture.
+        // Cover another sign-in, missed boots, and a lost reply on the previous boot.
+        foreach (var scenario in new[] { "sign out", "restart", "missed boots", "power loss", "no token" })
+        {
+            if (scenario == "power loss") journal.Begin(cpu, new(88));
+            if (scenario != "sign out") boot = Guid.NewGuid().ToString("N");
+            if (scenario == "missed boots")
+            {
+                Check(journal.BlockReason() == null, "A boot without a sign-in leaves the selection alone");
+                boot = Guid.NewGuid().ToString("N");
+            }
+            logon = scenario == "no token" ? "" : scenario;
+            target = factory;
+            w = Open(true);
+            w.RunSignInAsync(loadControls: true).GetAwaiter().GetResult();
+            Draw(w, "lunar-lake-no-history-" + scenario.Replace(' ', '-'), width: 460);
+            Check(w.ReapplyTemperature.IsChecked == true && ShowsBadge(w.ThermalRow, "Verified") &&
+                journal.ApprovedFor(cpu)?.Targets == new TuneRequest(85) && target == (factory | (15UL << 24)) &&
+                unexpected == 0 && diagnostics == 1 && writes == prompts + 1,
+                $"Lunar Lake keeps the original selection without log, BIOS or voltage access after {scenario}");
+            w.Exit();
+        }
+        Check(prompts == 5 && writes == 6, "Exactly one 258V request per countdown");
+    }
+
     private static void IntelTemperatureOnly()
     {
         Theme.Apply("Light", "Ice Cool");
@@ -1820,7 +1811,7 @@ internal static class Program
         }
 
         string boot = Guid.NewGuid().ToString("N");
-        var now = new SignInEvidence("first", "logon A", true, null);
+        var now = "logon A";
         var journal = new SessionJournal(null, () => boot, () => "tester");
         // Stale inputs from an older boot must never enable voltage.
         journal.Begin(cpu, new(Core: -30, Cache: -40));
@@ -1885,7 +1876,7 @@ internal static class Program
 
         target = factory;
         boot = Guid.NewGuid().ToString("N");
-        now = new SignInEvidence("next", "logon B", true, now.Boot);
+        now = "logon B";
         w = Open(true);
         w.RunSignInAsync().GetAwaiter().GetResult();
         Check(prompts == 1 && writes.SequenceEqual([limited, limited]) && journal.LastFor(cpu) == new TuneRequest(80) &&
@@ -1905,7 +1896,7 @@ internal static class Program
         const ulong configured = factory | (7UL << 24);
         target = configured;
         boot = Guid.NewGuid().ToString("N");
-        now = new SignInEvidence("third", "logon C", true, now.Boot);
+        now = "logon C";
         w = Open(true);
         w.RunSignInAsync().GetAwaiter().GetResult();
         Draw(w, "lunar-lake-after-restart");
@@ -1952,7 +1943,7 @@ internal static class Program
         w.ThermalRow.Number.Text = "100";
         Check(w.ApplyButton.IsEnabled && w.Status.Text == "1 change", "Reverting only temperature keeps voltage pending");
         w.ApplyDraftAsync().GetAwaiter().GetResult();
-        Check(fake.Last == new TuneRequest(Core:-30, Cache:-30), "Linked excludes unchanged thermal");
+        Check(fake.LastRequest == new TuneRequest(Core:-30, Cache:-30), "Linked excludes unchanged thermal");
         Draw(w, "intel-before-reset");
         Check(w.ResetButton.IsEnabled, "Intel linked voltage enables Reset");
         Click(w.ResetButton);
@@ -1964,7 +1955,7 @@ internal static class Program
         boot = Guid.NewGuid().ToString("N");
         fake = new IntelStub { Last = new(94, -65, -50) };
         w = new MainWindow(new Preferences { Theme = "Light" }, true, cpu, fake, simulatedJournal: journal,
-            simulatedSignIn: new(() => new("next", "test", true, null), () => true, () => new("A", "B", "C"),
+            simulatedSignIn: new(() => "test", () => true, () => new("A", "B", "C"),
                 (_, _, _) => throw new InvalidOperationException("Unexpected reapply")));
         w.SignIn.IsChecked = true;
         w.RunSignInAsync(loadControls: true).GetAwaiter().GetResult();
@@ -1977,19 +1968,19 @@ internal static class Program
         link.IsChecked = true;
         w.VoltageRow.Number.Text = "0";
         Click(w.ApplyButton);
-        Check(fake.Count == 1 && fake.Last == new TuneRequest(Core: 0, Cache: 0),
+        Check(fake.Count == 1 && fake.LastRequest == new TuneRequest(Core: 0, Cache: 0),
             "Manually applying zero clears both linked offsets");
         link.IsChecked = false;
         Check(w.CachePanel.Visibility == Visibility.Visible, "Split");
         w.CacheRow.Track.SetCurrentValue(Slider.ValueProperty, -10d);
         Draw(w, "split", 825);
         w.ApplyDraftAsync().GetAwaiter().GetResult();
-        Check(fake.Last == new TuneRequest(Cache:-10), "Cache alone");
+        Check(fake.LastRequest == new TuneRequest(Cache:-10), "Cache alone");
         Check(link.IsChecked == false && w.CachePanel.Visibility == Visibility.Visible,
             "Unequal Intel readbacks keep separate controls");
         w.CacheRow.Track.SetCurrentValue(Slider.ValueProperty, 0d);
         Click(w.ApplyButton);
-        Check(fake.Count == 3 && fake.Last == new TuneRequest(Cache:0), "Manual zero targets only the adjusted domain");
+        Check(fake.Count == 3 && fake.LastRequest == new TuneRequest(Cache:0), "Manual zero targets only the adjusted domain");
         w.Close();
     }
 
@@ -2013,11 +2004,11 @@ internal static class Program
         Theme.Apply("Light");
         var cpu = new CpuIdentity("GenuineIntel", 6, 158, 10, "Intel Core i7-8750H");
         string boot = Guid.NewGuid().ToString("N");
-        var now = new SignInEvidence("first", "logon A", true, null);
+        var now = "logon A";
         var journal = new SessionJournal(null, () => boot, () => "tester");
         journal.Begin(cpu, new(82));
         journal.Complete(false, [new("Temperature", Outcome.Verified, "82")]);
-        var thermalApproval = new SignInPlan(Guid.NewGuid(), "0.2.1", "bios", new(82), now.Boot, now.Logon, false, boot);
+        var thermalApproval = new SignInPlan(Guid.NewGuid(), "0.2.1", new(82), now, false, boot);
         journal.SetApproval(cpu, thermalApproval);
         int prompts = 0, writes = 0, cacheSteps = -64;
         uint reply = 0;
@@ -2081,7 +2072,7 @@ internal static class Program
         w.Close();
 
         boot = Guid.NewGuid().ToString("N");
-        now = new SignInEvidence("next", "logon B", true, now.Boot);
+        now = "logon B";
         var reset = new IntelStub();
         w = Open(reset, true);
         w.RunSignInAsync().GetAwaiter().GetResult();
@@ -2099,7 +2090,7 @@ internal static class Program
             var cpu = intel ? new CpuIdentity("GenuineIntel", 6, 158, 10, "Intel Core i7-8750H")
                 : new CpuIdentity("AuthenticAMD", 26, 68, 0, "AMD Ryzen 9 9955HX 16-Core Processor");
             string boot = Guid.NewGuid().ToString("N");
-            var evidence = new SignInEvidence("first", "logon-one", true, null);
+            var evidence = "logon-one";
             int prompts = 0, inspections = 0;
             bool skip = false, startupEnabled = true;
             var taskChanges = new List<bool>();
@@ -2133,10 +2124,10 @@ internal static class Program
                 app.SignIn.IsChecked = startupEnabled;
                 return app;
             }
-            void Reboot(string name, bool clean = true)
+            void Reboot(string name)
             {
                 boot = Guid.NewGuid().ToString("N");
-                evidence = new SignInEvidence(name, name + "-logon", clean, evidence.Boot);
+                evidence = name + "-logon";
                 adapter = new IntelStub();
                 calls.Clear();
             }
@@ -2257,9 +2248,9 @@ internal static class Program
                 w.ReapplyVoltage.IsChecked == false, "Pausing preserves just the remaining temperature choice");
             int beforeResume = inspections;
             EnableReapply(w);
-            Check(inspections > beforeResume && journal.ApprovedFor(cpu)?.Targets == new TuneRequest(82) &&
+            Check(inspections == beforeResume && journal.ApprovedFor(cpu)?.Targets == new TuneRequest(82) &&
                 w.ReapplyTemperature.IsChecked == true && w.ReapplyVoltage.IsChecked == false,
-                "Resuming rechecks the system and approves only the selected temperature");
+                "Resuming approves only the selected temperature without a BIOS check");
             Check(taskChanges is [true, true], "No task changes from individual choices, pause or resume with startup on");
             w.Navigate("Settings");
             Set(w.SignIn, false);
@@ -2308,12 +2299,12 @@ internal static class Program
                 w.Close();
             }
             Check(prompts == 2 && calls.Count + adapter.Count == 0, "Skip survives a second startup in this logon");
-            Reboot("fourth", clean:false);
+            Reboot("fourth");
             skip = false;
             w = NewWindow(true);
             w.RunSignInAsync().GetAwaiter().GetResult();
-            Check(prompts == 2 && journal.ApprovedFor(cpu) == null && calls.Count + adapter.Count == 0,
-                "Unclean shutdown disarms without prompting or writing");
+            Check(prompts == 3 && journal.ApprovedFor(cpu)?.Targets == new TuneRequest(82) &&
+                calls.Count + adapter.Count == (intel ? 1 : 2), "The next sign-in proceeds after a skipped one");
             w.Close();
         }
     }
@@ -2555,13 +2546,13 @@ internal static class Program
             var cpu = new CpuIdentity("GenuineIntel", 6, 158, 10, "Intel Core i7-8750H");
             var target = new TuneRequest(80, -10, -10);
             string marker = Guid.NewGuid().ToString("N");
-            var now = new SignInEvidence("previous", "before", true, null);
-            var journal = new SessionJournal(null, () => marker, () => "tester") { Evidence = () => now };
+            var now = "before";
+            var journal = new SessionJournal(null, () => marker, () => "tester");
             using var seed = new IntelStub();
             new TuningSession(seed, cpu, journal, () => null).Execute(target);
-            var original = SignInPlan.Approve(journal, cpu, target, seed.Probe(), now, "BIOS");
+            var original = SignInPlan.Approve(journal, cpu, target, seed.Probe(), now);
             marker = Guid.NewGuid().ToString("N");
-            now = new("current", "this-logon", true, "previous");
+            now = "this-logon";
             int waited = 0, prompts = 0, inspections = 0, visibleMs = 0;
             bool lockedAgain = false, premature = false;
             var adapter = new IntelStub();
@@ -2590,13 +2581,16 @@ internal static class Program
                 DesktopReady = () => waited >= delay && !lockedAgain,
                 WaitForNextCheck = token =>
                 {
+                    if (lockedAgain) { lockedAgain = false; return Task.CompletedTask; }
                     if (waited >= delay) throw new InvalidOperationException("Unexpected wait after unlock");
                     premature |= adapter.Count != 0 || prompts != 0 || inspections != 0 ||
-                        journal.ApprovedFor(cpu)?.Logon != now.Logon ||
+                        journal.ApprovedFor(cpu)?.Logon != now ||
                         !window.StartupNotice.Text.Contains("Waiting");
                     waited++;
                     if (waited == 12 && result == "suspend")
                         window.HandlePowerChangeAsync(PowerModes.Suspend).GetAwaiter().GetResult();
+                    if (waited == 14 && result == "suspend")
+                        window.HandlePowerChangeAsync(PowerModes.Resume).GetAwaiter().GetResult();
                     if (waited == delay && result == "revoked") journal.SetApproval(cpu, null);
                     return Task.CompletedTask;
                 }
@@ -2604,15 +2598,15 @@ internal static class Program
             window = new MainWindow(new Preferences { StartInTray = tray }, true, cpu, adapter,
                 simulatedJournal: journal, simulatedSignIn: services);
             window.RunSignInAsync(loadControls: !tray).GetAwaiter().GetResult();
-            if (result == "suspend") window.HandlePowerChangeAsync(PowerModes.Resume).GetAwaiter().GetResult();
             window.RunSignInAsync().GetAwaiter().GetResult();
-            Check(!premature && waited == (result == "suspend" ? 12 : delay) &&
-                prompts == (result is "suspend" or "revoked" ? 0 : 1), $"One reserved sign-in after {delay}s ({result})");
-            Check(adapter.Count == (result == "apply" ? 1 : 0) && adapter.Last == (result == "apply" ? target : null),
+            Check(!premature && waited == delay && prompts == (result == "revoked" ? 0 : 1),
+                $"One reserved sign-in after {delay}s ({result})");
+            bool applied = result is "apply" or "lock" or "suspend";
+            Check(adapter.Count == (applied ? 2 : 0) && adapter.Last == (applied ? target : null),
                 $"Only approved values after a visible countdown ({delay}s, {result})");
             Check(result == "revoked" ? journal.ApprovedFor(cpu) == null :
                 journal.ApprovedFor(cpu)?.Revision == original.Revision &&
-                SignInPlan.Claim(journal, cpu, now, "BIOS", true) == null,
+                SignInPlan.Reserve(journal, cpu, now) == null,
                 "Waiting for Welcome cannot renew consent or authorize a second attempt");
             window.Close();
         }
@@ -2627,9 +2621,9 @@ internal static class Program
             var journal = SessionJournal.Simulated();
             using var seed = new IntelStub();
             new TuningSession(seed, cpu, journal, () => null).Execute(target);
-            var now = new SignInEvidence("first", "a", true, null);
-            var original = SignInPlan.Approve(journal, cpu, target, seed.Probe(), now, "BIOS");
-            now = now with { Logon = "b" };
+            var now = "a";
+            var original = SignInPlan.Approve(journal, cpu, target, seed.Probe(), now);
+            now = "b";
             var adapter = new IntelStub();
             MainWindow window = null!;
             bool opened = false, closed = false, cancelled = false;
@@ -2660,12 +2654,18 @@ internal static class Program
                 window.Start();
                 Check(opened && closed == (action == "exit") && window.IsVisible == (action == "edit"),
                     $"Tray and exit honor close mode during countdown ({action})");
-                Check(cancelled == (action != "hide") && adapter.Count == (action == "hide" ? 1 : 0) &&
-                    adapter.Last == (action == "hide" ? target : null), $"Only tray hiding preserves the countdown ({action})");
+                Check(cancelled == (action == "exit") && adapter.Count == (action == "exit" ? 0 : 1) &&
+                    adapter.Last == (action == "exit" ? null : target), $"Only explicit exit cancels the countdown ({action})");
                 Check(journal.ApprovedFor(cpu)?.Revision == original.Revision &&
-                    SignInPlan.Claim(journal, cpu, now, "BIOS", true) == null, "Closing cannot grant a second attempt");
-                if (action == "edit") Check(window.StartupNotice.Text.Contains("A CPU value was edited"),
-                    "Cancelling by editing identifies the cause");
+                    SignInPlan.Reserve(journal, cpu, now) == null, "Closing cannot grant a second attempt");
+                if (action == "edit")
+                {
+                    var field = (DraftField)window.ThermalRow.DataContext;
+                    Check(field.Change == 81, "A countdown does not send or discard edits");
+                    Check(!field.HasResult, "A sign-in request for 80 must not verify an unsent edit of 81");
+                    field.Text = "80";
+                    Check(field.Result?.Status == Outcome.Verified, "Returning to the sign-in target restores its badge");
+                }
             }
             finally { if (!closed) window.Exit(); }
         }
@@ -2673,7 +2673,7 @@ internal static class Program
 
     internal sealed class IntelStub : ICpuAdapter
     {
-        public TuneRequest? Last;
+        public TuneRequest? Last, LastRequest;
         public int Count;
         public bool Restored;
         public Capabilities Probe() => new("Intel",
@@ -2682,7 +2682,8 @@ internal static class Program
             new(40,100,Last?.Temperature ?? 100));
         public IReadOnlyList<OperationResult> Apply(TuneRequest request)
         {
-            Last = request;
+            LastRequest = request;
+            Last = new(request.Temperature ?? Last?.Temperature, request.Core ?? Last?.Core, request.Cache ?? Last?.Cache);
             Count++;
             var results = new List<OperationResult>();
             if (request.Temperature != null) results.Add(new("Temperature", Outcome.Verified, "Observed"));

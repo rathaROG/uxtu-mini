@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -11,10 +13,10 @@ namespace UxtuMini;
 
 public partial class MainWindow
 {
-    // Only the process that completed the sign-in request can start a timer.
+    // Only the process that completed the countdown can start a timer.
     private SignInPlan? appliedAtSignIn;
     private CancellationTokenSource? repeatDelay;
-    private bool checkingRepeat, linkChangedDuringRepeat;
+    private bool checkingRepeat, rejectedTemperature, rejectedVoltage;
     private Action? pendingReapplyChange;
     private const string DesktopUnavailable = "Waiting for the Windows desktop to unlock.";
     private string? repeatWaitingReason, repeatStoppedReason;
@@ -34,7 +36,7 @@ public partial class MainWindow
     private void ChangeSkipReminder(object sender, RoutedEventArgs e)
     {
         if (!ShowSkipReminder.IsEnabled || Stopping) return;
-        if (countdown != null) CancelCountdown("The skip reminder changed.");
+        // Choose the next countdown's visibility without interrupting this one.
         prefs.ShowSkipReminder = ShowSkipReminder.IsChecked == true;
         Save();
     }
@@ -48,7 +50,7 @@ public partial class MainWindow
                 ? ("Waiting", "WarningBrush", repeatWaitingReason + " Mini will check again at the next interval.")
                 : ("Running", "AccentBrush", "Periodic reapply is running. Choose None to stop.");
         if (repeatStoppedReason != null) return ("Stopped", "WarningBrush", repeatStoppedReason);
-        if (approval != null) return ("Scheduled", "SecondaryBrush", "Starts after Mini applies these values at your next sign-in.");
+        if (approval != null) return ("Scheduled", "SecondaryBrush", "Starts after the countdown at your next sign-in.");
         if (PausedTargets != null) return ("Paused", "SecondaryBrush", "Turn on Apply at sign-in to resume at your next sign-in.");
         return ("Off", "SecondaryBrush", "Select the values to apply at sign-in first.");
     }
@@ -63,8 +65,7 @@ public partial class MainWindow
         RepeatBadge.ToolTip = ReapplySeconds.ToolTip = tip;
         System.Windows.Automation.AutomationProperties.SetItemStatus(ReapplySeconds, label);
 
-        // A paused one-time request still has a selection. A failed repeat
-        // may have lost approval, collapsing the row containing its status.
+        // A paused one-time request still has a selection.
         string header = expanded ? "" : label == "Stopped" ? label :
             ReapplySummary.Visibility == Visibility.Visible ? "Paused" : "";
         ReapplyHeaderBadge.Visibility = ShowIf(header.Length > 0);
@@ -106,11 +107,90 @@ public partial class MainWindow
         ReportAutomaticFailure(TrayReapplyStatus.RepeatStopped, message);
     }
 
-    private void StartRepeating(SignInPlan plan)
+    private TuneRequest RepeatTargets(SignInPlan plan) => new(
+        rejectedTemperature ? null : plan.Targets.Temperature,
+        rejectedVoltage ? null : plan.Targets.Core,
+        rejectedVoltage ? null : plan.Targets.Cache);
+
+    // Only a confirmed manual success for the selected control lifts its
+    // rejection. A partial AMD temperature pair must stay stopped.
+    private void ResumeCorrectedControls(TuneRequest selected, IReadOnlyList<OperationResult> results)
+    {
+        static bool Succeeded(OperationResult step) => step.Status is Outcome.Verified or Outcome.Accepted;
+        if (rejectedTemperature && selected.Temperature != null)
+        {
+            var thermal = results.Where(r => r.Domain == null && !FieldResult.IsGeneral(r));
+            if (thermal.Any() && thermal.All(Succeeded)) rejectedTemperature = false;
+        }
+        if (rejectedVoltage && results.Any(r => r.Domain == VoltageDomain.Core && selected.Core != null ||
+            r.Domain == VoltageDomain.Cache && selected.Cache != null) && results.Where(r => r.Domain != null).All(Succeeded))
+            rejectedVoltage = false;
+    }
+
+    private static bool OnlyWaiting(IReadOnlyList<OperationResult> results) =>
+        results.Any(r => r.TransientBusy) &&
+        results.All(r => r.TransientBusy || r.Status is Outcome.Accepted or Outcome.Verified or Outcome.Skipped);
+
+    private void ReportSignIn(SignInPlan plan, TuneRequest request, IReadOnlyList<OperationResult> results, bool repeating)
+    {
+        if (plan.MatchesResults(request, results))
+        {
+            if (repeating) SetRepeatProgress(null);
+            return;
+        }
+
+        // Suppress a rejected control only in this process. A busy reply can
+        // wait. An unknown write blocks both controls in the journal as well.
+        var problem = results.FirstOrDefault(r => r.Status == Outcome.Unknown);
+        bool unknown = problem != null;
+        foreach (var step in results.Where(r => !r.TransientBusy && r.Status is Outcome.NotSent or Outcome.Failed))
+        {
+            problem ??= step;
+            if (FieldResult.IsGeneral(step)) rejectedTemperature = rejectedVoltage = true;
+            else if (step.Domain == null) rejectedTemperature = true;
+            else rejectedVoltage = true;
+        }
+        if (unknown || problem == null && !results.Any(r => r.TransientBusy))
+            rejectedTemperature = rejectedVoltage = true;
+        problem ??= results.FirstOrDefault(r => r.TransientBusy);
+        var reason = unknown ? "The write could not be confirmed. Restart Windows before trying again." :
+            problem?.Message ?? problem?.Detail ?? "Mini could not confirm the requested settings.";
+        if (plan.ReapplySeconds == 0)
+        {
+            ReportAutomaticFailure(SignInPlan.NothingSent(results) ? TrayReapplyStatus.Skipped : TrayReapplyStatus.Failed,
+                (SignInPlan.NothingSent(results) ? "Mini skipped the sign-in request. " : "") + reason);
+        }
+        else if (RepeatTargets(plan) == new TuneRequest())
+        {
+            bool canCorrect = !unknown && problem != null && !FieldResult.IsGeneral(problem);
+            FailRepeat(canCorrect ? reason + " Apply a working value manually to resume." : reason);
+            // A field rejection ends the timer, but the countdown completed.
+            // A manual correction can restart it without a second sign-in.
+            if (canCorrect) appliedAtSignIn = plan;
+        }
+        else
+        {
+            string control = rejectedTemperature ? "Temperature" : "Voltage";
+            ReportAutomaticFailure(TrayReapplyStatus.Failed,
+                $"{control} stopped. {reason} The other setting will continue.");
+            var waiting = results.FirstOrDefault(r => r.TransientBusy)?.Detail;
+            if (repeating) SetRepeatProgress(waiting);
+            else repeatWaitingReason = waiting;
+        }
+    }
+
+    private void StartRepeating(SignInPlan plan, string? waiting = null)
     {
         StopRepeating();
-        if (Stopping || suspended || approval != plan || signInServices == null) return;
+        if (Stopping || approval != plan || signInServices == null) return;
         appliedAtSignIn = plan;
+        if (RepeatTargets(plan) == new TuneRequest())
+        {
+            repeatStoppedReason ??= "Apply a working value manually to resume repeats.";
+            DescribeRepeat();
+            tray?.SetReapplyStatus(TrayReapplyStatus.RepeatStopped);
+            return;
+        }
         repeatStoppedReason = null;
         if (plan.ReapplySeconds == 0)
         {
@@ -119,7 +199,7 @@ public partial class MainWindow
             return;
         }
         repeatDelay = new CancellationTokenSource();
-        SetRepeatProgress(null);
+        SetRepeatProgress(waiting);
         _ = RepeatAsync(plan, repeatDelay);
     }
 
@@ -133,13 +213,13 @@ public partial class MainWindow
             while (true)
             {
                 await signInServices!.WaitForRepeat(plan.ReapplySeconds, token);
-                if (token.IsCancellationRequested || Stopping || suspended) return;
-                if (approval != plan || DiscardButton.IsEnabled)
+                if (token.IsCancellationRequested || Stopping) return;
+                if (suspended || confirmingApply || confirmingReset || busy || checkingStartup || updatingReapply || ReapplySeconds.IsDropDownOpen) continue;
+                if (approval != plan)
                 {
                     StopRepeating("The selected CPU settings changed.");
                     return;
                 }
-                if (confirmingReset || busy || checkingStartup || updatingReapply || ReapplySeconds.IsDropDownOpen) continue;
                 if (!signInServices.DesktopReady())
                 {
                     SetRepeatProgress(DesktopUnavailable);
@@ -150,14 +230,14 @@ public partial class MainWindow
                 var focused = IsKeyboardFocusWithin ? Keyboard.FocusedElement as UIElement : null;
                 bool completed;
                 checkingRepeat = true;
-                try { completed = await SubmitAsync(plan.Targets, plan, token, repeating: true); }
+                try { completed = await SubmitAsync(RepeatTargets(plan), plan, token, repeating: true); }
                 finally
                 {
                     checkingRepeat = false;
-                    linkChangedDuringRepeat = false;
                     var change = pendingReapplyChange;
                     pendingReapplyChange = null;
                     change?.Invoke();
+                    FinishMaintenance();
                 }
                 if (!token.IsCancellationRequested && !Stopping && !suspended && IsActive &&
                     focused is { IsEnabled: true, IsVisible: true } &&
@@ -206,10 +286,10 @@ public partial class MainWindow
         pendingReapplyChange = () =>
         {
             ReapplyPanel.IsEnabled = true;
-            // A rejected write can remove approval. The user's request to
-            // change Windows startup still stands in that case.
             bool samePlan = approval == plan || changingStartup && approval == null;
-            if (!Stopping && !suspended && !busy && !checkingStartup && powerGeneration == generation &&
+            // Finish a queued opt-out even when Exit follows it immediately.
+            if (!closed && !maintenanceRequested && (!exitRequested || !addingTarget) &&
+                !suspended && !busy && !checkingStartup && powerGeneration == generation &&
                 samePlan && (offered == null || OfferedTargets() == offered && !DiscardButton.IsEnabled))
                 save();
             else
@@ -217,7 +297,8 @@ public partial class MainWindow
                 if (!Stopping && repeatDelay != null)
                 {
                     const string reason = "Mini couldn’t save the sign-in change. Check your selection and try again.";
-                    StopRepeating(reason);
+                    if (approval == plan && plan != null) StartRepeating(plan);
+                    else StopRepeating(reason);
                     Notice(reason);
                 }
                 RefreshReapplySeconds();
@@ -242,8 +323,8 @@ public partial class MainWindow
         prefs.ReapplySeconds = seconds;
         var previous = approval;
         bool reschedule = previous != null && previous == appliedAtSignIn;
-        CancelCountdown("The reapply interval changed.");
-        repeatStoppedReason = null;
+        StopRepeating("The reapply interval changed.");
+        if (previous == null || RepeatTargets(previous) != new TuneRequest()) repeatStoppedReason = null;
         DescribeRepeat();
         if (previous == null)
         {
@@ -251,7 +332,6 @@ public partial class MainWindow
             Save();
             return;
         }
-        int generation = powerGeneration;
         var updated = previous with { Revision = Guid.NewGuid(), ReapplySeconds = prefs.ReapplySeconds };
         updatingReapply = true;
         Busy(true, "Saving sign-in settings…");
@@ -267,13 +347,22 @@ public partial class MainWindow
                 return journal.ResetToken(cpu);
             });
             approval = updated;
+            if (countdownPlan == previous && countdown is { IsCancellationRequested: false } current)
+            {
+                countdownPlan = updated;
+                SignInCountdown.UpdateSummary(current.Token, CountdownSummary(updated));
+            }
             Save();
-            if (reschedule && generation == powerGeneration) StartRepeating(updated);
+            if (reschedule) StartRepeating(updated);
         }
         catch (Exception ex)
         {
             prefs.ReapplySeconds = previous.ReapplySeconds;
-            if (reschedule) repeatStoppedReason = "Mini could not save the new interval. " + ex.Message;
+            // The old interval remains protected. Recheck it under the writer
+            // lock at the next tick, unless the user asked to stop repeating.
+            if (reschedule && seconds > 0 && SessionJournal.Busy(ex))
+                StartRepeating(previous, ex.Message);
+            else if (reschedule) repeatStoppedReason = "Mini could not save the new interval. " + ex.Message;
             RefreshReapplySeconds();
             failure = ex.Message;
         }
@@ -289,11 +378,22 @@ public partial class MainWindow
         }
     }
 
-    private static bool AlreadyApplied(TuneRequest targets, Capabilities caps)
+    private TuneRequest ChangedIntelTargets(TuneRequest targets)
     {
         static bool Matches(int? target, ControlRange control) => target is not int value ||
             control.Allows(value) && control.Current == value && (value >= 0 || control.ExactOffset);
-        return Matches(targets.Core, caps.Core) && Matches(targets.Cache, caps.Cache) &&
-            Matches(targets.Temperature, caps.Temperature);
+        Capabilities probe;
+        try { probe = device.ProbeFor(targets); }
+        catch (Exception ex) when (ex is not HardwareBusyException &&
+            ex is System.IO.IOException or TimeoutException or InvalidOperationException)
+        {
+            // The combined drift check failed. Independent validation will
+            // still require a readable control before sending either target.
+            return targets;
+        }
+        if (probe.AccessBusy) throw new HardwareBusyException(probe.Temperature.Unavailable ?? "CPU interface busy.");
+        return new(Matches(targets.Temperature, probe.Temperature) ? null : targets.Temperature,
+            Matches(targets.Core, probe.Core) ? null : targets.Core,
+            Matches(targets.Cache, probe.Cache) ? null : targets.Cache);
     }
 }

@@ -10,12 +10,12 @@ using UxtuMini.Platform;
 
 namespace UxtuMini;
 
-internal sealed record SignInServices(Func<SignInEvidence?> Evidence, Func<bool> TaskEnabled,
+internal sealed record SignInServices(Func<string> Logon, Func<bool> TaskEnabled,
     Func<PlatformDiagnostics> Diagnostics, Func<string, CancellationToken, bool, Action<string?>, Task<bool>> Countdown)
 {
-    internal SignInServices(Func<SignInEvidence?> evidence, Func<bool> enabled, Func<PlatformDiagnostics> diagnostics,
+    internal SignInServices(Func<string> logon, Func<bool> enabled, Func<PlatformDiagnostics> diagnostics,
         Func<string, CancellationToken, bool, Task<bool>> countdown)
-        : this(evidence, enabled, diagnostics, (targets, token, unverified, _) => countdown(targets, token, unverified)) { }
+        : this(logon, enabled, diagnostics, (targets, token, unverified, _) => countdown(targets, token, unverified)) { }
 
     // Simulations supply their own scheduler, desktop state and clock.
     internal Action<bool> SetTaskEnabled { get; init; } =
@@ -29,18 +29,10 @@ internal sealed record SignInServices(Func<SignInEvidence?> Evidence, Func<bool>
         static (seconds, token) => Task.Delay(TimeSpan.FromSeconds(seconds), token);
     internal Action<string>? SimulatedNotification { get; init; }
 
-    // Limit this to read-only Windows queries. A timeout once the CPU adapter
-    // starts must go through the journal's normal failure and recovery path.
-    internal static T ReadSystemInfo<T>(Func<T> read)
-    {
-        try { return read(); }
-        catch (Exception ex) when (ex is TimeoutException or System.Runtime.InteropServices.COMException or System.IO.IOException)
-        {
-            throw new SignInInfoUnavailableException(ex.Message);
-        }
-    }
+    internal Action? BeforeAutomaticCheck { get; init; }
+    internal Func<string?>? Conflict { get; init; }
 
-    internal static SignInServices Windows { get; } = new(SignInEvidence.Read, StartupTask.IsEnabled,
+    internal static SignInServices Windows { get; } = new(SignInIdentity.Read, StartupTask.IsEnabled,
         SystemInfo.Diagnostics, (targets, token, unverified, skipped) =>
             SignInCountdown.RunAsync(targets, token, unverified, skipped))
         { SetTaskEnabled = StartupTask.SetEnabled, DesktopReady = SignInCountdown.DesktopReady,
@@ -52,14 +44,14 @@ public partial class MainWindow
     private readonly bool startupLaunch;
     private readonly SignInServices? signInServices;
     private CancellationTokenSource? countdown;
+    private SignInPlan? countdownPlan;
     private SignInPlan? approval;
     private ReapplyChoices eligible = new(new());
     private bool signInChecked, updatingReapply, choosingReapply;
     private TuneRequest? pausedReapply;
-    // A paused choice is a hint, never a dispatch plan. If any value or
-    // capability changed, require a fresh selection instead of substituting it.
-    private TuneRequest? PausedTargets => approval == null && SignInPlan.Matches(eligible.Targets, pausedReapply)
-        ? pausedReapply : null;
+    private TuneRequest? PausedTargets => approval == null ? pausedReapply : null;
+
+    private string? Conflict() => simulated ? signInServices?.Conflict?.Invoke() : SystemInfo.Conflict(cpu);
 
     private string? countdownReason;
     private void CancelCountdown(string reason)
@@ -114,35 +106,6 @@ public partial class MainWindow
         tray?.SetReapplyStatus(status, message, notify: !shown);
     }
 
-    private void ReportSignIn(SignInPlan plan, IReadOnlyList<OperationResult> results, bool repeating)
-    {
-        if (plan.MatchesResults(plan.Targets, results))
-        {
-            if (repeating) SetRepeatProgress(null);
-            else tray?.SetReapplyStatus(plan.Unverified ? TrayReapplyStatus.Accepted : TrayReapplyStatus.Applied);
-            return;
-        }
-        bool unchanged = SignInPlan.NothingSent(results) || TuningSession.IsTransientBusy(results);
-        var first = results.FirstOrDefault(r => r.Label == "Recovery") ??
-            results.FirstOrDefault(r => r.Status == Outcome.Unknown) ??
-            results.FirstOrDefault(r => r.Status is Outcome.NotSent or Outcome.Failed);
-        string reason = first?.Message ?? first?.Detail ?? "Check the last request in Mini.";
-        if (first?.Status == Outcome.Unknown && !reason.Contains("Restart Windows", StringComparison.OrdinalIgnoreCase))
-            reason = "The write could not be confirmed. Restart Windows before trying again.";
-        else if (results.Any(r => r.Status is Outcome.Accepted or Outcome.Verified))
-            reason = "Only part of the request succeeded. " + reason;
-        if (!unchanged) reason = SignInPlan.DisabledMessage + " " + reason;
-        if (repeating)
-        {
-            FailRepeat(reason);
-            return;
-        }
-        if (!unchanged) ReportAutomaticFailure(TrayReapplyStatus.Failed, reason);
-        else if (reason.StartsWith(SignInPlan.DisabledMessage, StringComparison.Ordinal))
-            ReportAutomaticFailure(TrayReapplyStatus.Disabled, reason);
-        else ReportAutomaticFailure(TrayReapplyStatus.Skipped, "Mini skipped the sign-in request. " + reason);
-    }
-
     private TuneRequest OfferedTargets()
     {
         var active = approval?.Targets ?? PausedTargets;
@@ -153,7 +116,7 @@ public partial class MainWindow
     private bool StartupReady => SignIn.IsChecked == true && (simulated || schedulerAvailable);
 
     private bool CanStartReapply(TuneRequest targets) =>
-        signInServices != null && !DiscardButton.IsEnabled && targets != new TuneRequest();
+        signInServices != null && !controlsUnavailable && !DiscardButton.IsEnabled && targets != new TuneRequest();
 
     private string OffsetSummary(TuneRequest targets)
     {
@@ -192,7 +155,7 @@ public partial class MainWindow
         var targets = OfferedTargets();
         bool available = targets != new TuneRequest();
         bool unlocked = (!busy || checkingRepeat) && !suspended && !checkingStartup && !updatingReapply;
-        bool canEnable = StartupReady && !DiscardButton.IsEnabled;
+        bool canEnable = StartupReady && !controlsUnavailable && !DiscardButton.IsEnabled;
         bool enabled = active != null || choosingReapply;
         // Keep consent visible and removable if the driver or a capability
         // disappears. Only PausedTargets can be restored by the master switch.
@@ -216,7 +179,8 @@ public partial class MainWindow
         ReapplySwitch.IsEnabled = unlocked && (enabled || CanStartReapply(targets));
         ReapplyTemperature.IsEnabled = unlocked && enabled && (thermal || canEnable && targets.Temperature != null);
         ReapplyVoltage.IsEnabled = unlocked && enabled && (voltage || canEnable && (targets.Core != null || targets.Cache != null));
-        ReapplyInterval.IsEnabled = ShowSkipReminder.IsEnabled = unlocked && enabled;
+        ShowSkipReminder.IsEnabled = unlocked && enabled;
+        ReapplyInterval.IsEnabled = unlocked && enabled && resetBlockedReason == null;
         ReapplySecondsLabel.Opacity = ReapplySeconds.Opacity = ReapplyInterval.IsEnabled ? 1 : .5;
         DescribeRepeat();
         ReapplyTemperatureValue.Text = targets.Temperature is int t ? $"{t} °C" : "";
@@ -228,8 +192,6 @@ public partial class MainWindow
             !StartupReady && enabled ? "Check Windows sign-in in Settings." :
             !StartupReady && available ? "Turning this on also starts Mini with Windows." :
             paused != null ? "" :
-            legacyVoltageReview ? "Apply voltage manually once after the upgrade to make it available here." :
-            voltageNeedsReview ? "The last shutdown could not be verified. Apply voltage manually before enabling it here." :
             targets.Temperature == null && SavedLimitAction != null ? "Confirm the saved limit to use it at sign-in." :
             eligible.Inexact ? "Mini can’t reproduce the current voltage exactly. Apply a supported offset first." :
             eligible.FromReadback ? "Voltage is read from the CPU. Select it only if you’ve tested these offsets." :
@@ -253,7 +215,7 @@ public partial class MainWindow
 
     private async void SaveReapply(bool master)
     {
-        if (Stopping || signInServices == null || updatingReapply || busy || suspended || checkingStartup)
+        if (closed || maintenanceRequested || signInServices == null || updatingReapply || busy || suspended || checkingStartup)
         {
             ShowReapply();
             return;
@@ -268,6 +230,7 @@ public partial class MainWindow
             return;
         }
 
+        bool running = appliedAtSignIn != null && appliedAtSignIn == approval;
         CancelCountdown("Sign-in settings changed.");
         int generation = powerGeneration;
         bool canAdd = StartupReady && !DiscardButton.IsEnabled;
@@ -306,8 +269,11 @@ public partial class MainWindow
             var previous = approval;
             SignInPlan? SaveSelection()
             {
-                if (journal.BlockReason() is string block) throw new InvalidOperationException(block);
-                if (journal.ApprovedFor(cpu) != previous) throw new InvalidOperationException("The saved request changed. Check again.");
+                string? block = journal.BlockReason();
+                if (block != null && adding) throw new InvalidOperationException(block);
+                var saved = journal.ApprovedFor(cpu);
+                if (block == null && saved?.ApprovalProblem(journal, cpu) != null) saved = null;
+                if (saved != previous) throw new InvalidOperationException("The saved request changed. Check again.");
                 if (pausing)
                 {
                     journal.PauseReapply(cpu);
@@ -324,12 +290,11 @@ public partial class MainWindow
                     throw new InvalidOperationException("The saved selection changed. Check again.");
                 if (!signInServices.TaskEnabled() || driverCheck() != DriverState.Ready)
                     throw new InvalidOperationException("Check startup and PawnIO before enabling Apply at sign-in.");
-                if (!simulated && SystemInfo.Conflict() is string conflict) throw new InvalidOperationException(conflict);
-                var caps = fromReadback ? device.Probe() : device.ProbeFor(selected);
-                var evidence = signInServices.Evidence();
-                var diagnostics = signInServices.Diagnostics();
+                if (Conflict() is string conflict) throw new InvalidOperationException(conflict);
+                var added = SignInPlan.Added(previous?.Targets, selected);
+                var caps = fromReadback ? device.Probe() : device.ProbeFor(added);
                 if (generation != powerGeneration) throw new InvalidOperationException("Power changed. Check again.");
-                return SignInPlan.Approve(journal, cpu, selected, caps, evidence, diagnostics.Bios, fromReadback,
+                return SignInPlan.Approve(journal, cpu, selected, caps, signInServices.Logon(), fromReadback,
                     prefs.ReapplySeconds);
             }
 
@@ -349,11 +314,12 @@ public partial class MainWindow
             updatingReapply = false;
             Busy(false);
             ShowReapply();
+            if ((refreshOnFailure && failure != null || recheckPending) && !Stopping)
+                await RefreshAsync(keepEdits: true);
+            if (running && approval != null && !Stopping) StartRepeating(approval);
             if (failure != null && !Stopping)
-            {
-                if ((refreshOnFailure || recheckPending) && !DiscardButton.IsEnabled) await RefreshAsync();
-                ReapplySaveError(failure);
-            }
+                ReapplySaveError(approval == null ? failure :
+                    $"{failure} Still selected: {SignInPlan.Describe(approval.Targets, intel)}.");
         }
     }
 
@@ -362,7 +328,9 @@ public partial class MainWindow
         CancelCountdown(SignInPlan.DisabledMessage);
         resetToken = await WithJournal(() =>
         {
-            if (journal.BlockReason() != null) return null;
+            // Removing consent is allowed even with an unresolved write.
+            // SetApproval leaves the restart guard and the attempted request intact.
+            journal.BlockReason();
             if (journal.ApprovedFor(cpu) != null || journal.PausedFor(cpu) != null)
                 journal.SetApproval(cpu, null);
             return journal.ResetToken(cpu);
@@ -379,6 +347,28 @@ public partial class MainWindow
     private Task<T> WithJournal<T>(Func<T> work) => simulated
         ? Task.FromResult(work()) : Task.Run(() => SystemInfo.Exclusive(work));
 
+    // No repeat interval is trusted until we have the protected selection.
+    // Wait outside the writer mutex and retry only sharing/lock contention.
+    private async Task<T> WithSignInJournal<T>(Func<T> work, CancellationToken token)
+    {
+        while (true)
+        {
+            token.ThrowIfCancellationRequested();
+            try { return await WithJournal(work); }
+            catch (Exception ex) when (SessionJournal.Busy(ex))
+            {
+                tray?.SetReapplyStatus(TrayReapplyStatus.Waiting);
+                await signInServices!.WaitForNextCheck(token);
+            }
+        }
+    }
+
+    private string CountdownSummary(SignInPlan plan)
+    {
+        var summary = SignInPlan.Describe(plan.Targets, intel);
+        return plan.ReapplySeconds > 0 ? $"{summary}  ·  Reapply every {plan.ReapplySeconds} s" : summary;
+    }
+
     internal async Task RunSignInAsync(bool loadControls = false)
     {
         if (!startupLaunch || signInChecked || signInServices == null || Stopping || suspended) return;
@@ -390,24 +380,18 @@ public partial class MainWindow
         SignInPlan? currentApproval = null;
         try
         {
-            var plan = await WithJournal(() =>
+            var plan = await WithSignInJournal(() =>
             {
                 if (journal.BlockReason() is string block) throw new InvalidOperationException(block);
-                try
-                {
-                    if (journal.ApprovedFor(cpu) == null)
-                    {
-                        journal.CheckShutdown(cpu, signInServices.Evidence);
-                        return null;
-                    }
-                    return SignInPlan.Reserve(journal, cpu, signInServices.Evidence());
-                }
+                if (journal.ApprovedFor(cpu) == null) return null;
+                try { return SignInPlan.Reserve(journal, cpu, signInServices.Logon()); }
                 finally { currentApproval = journal.ApprovedFor(cpu); }
-            });
+            }, token);
             if (Stopping || countdown != source) return;
+            countdownPlan = plan;
             // Windows can launch the logon task while Welcome still owns input.
             // Keep this reservation without holding a lock, starting the clock
-            // or running the time-limited preflight against a locked desktop.
+            // or sending a request against a locked desktop.
             if (plan != null && !signInServices.DesktopReady())
             {
                 approval = plan;
@@ -433,38 +417,25 @@ public partial class MainWindow
                     tray?.SetReapplyStatus(currentApproval == null ? TrayReapplyStatus.Off : TrayReapplyStatus.Enabled);
                 return;
             }
-            // RPC failures consume this sign-in but don't erase consent. A
-            // confirmed missing task or changed BIOS still disarms the plan.
-            (string Bios, bool Enabled, string? Conflict) Inspect() =>
-                (signInServices.Diagnostics().Bios, signInServices.TaskEnabled(), simulated ? null : SystemInfo.Conflict());
-            (string Bios, bool Enabled, string? Conflict) checks;
-            try
+            // A locked journal can delay this check past an interval edit.
+            // Revalidate the revision we saved without adopting outside edits.
+            bool Interrupted() => token.IsCancellationRequested || Stopping;
+            bool stillSelected;
+            do
             {
-                checks = simulated ? Inspect() : await Task.Run(Inspect).WaitAsync(TimeSpan.FromSeconds(30), token);
-            }
-            catch (TimeoutException) when (!simulated)
-            {
-                throw new TimeoutException("Windows didn’t finish checking the sign-in task and BIOS in time.");
-            }
-            if (Stopping || countdown != source) return;
-            await WithJournal(() =>
-            {
-                if (journal.BlockReason() is string block) throw new InvalidOperationException(block);
-                try { plan.CheckEnvironment(journal, cpu, checks.Bios, checks.Enabled); }
-                finally { currentApproval = journal.ApprovedFor(cpu); }
-                return true;
-            });
-            if (Stopping || countdown != source) return;
+                if (Interrupted() || countdownPlan == null) return;
+                plan = countdownPlan;
+                stillSelected = await WithSignInJournal(() => journal.BlockReason() == null &&
+                    journal.ApprovedFor(cpu) == plan, token);
+                while (!Interrupted() && updatingReapply) await signInServices.WaitForNextCheck(token);
+            } while (plan != countdownPlan);
+            if (!stillSelected || Interrupted()) return;
             approval = plan;
             ShowReapply();
-            if (checks.Conflict != null) throw new InvalidOperationException(checks.Conflict);
 
-            bool Interrupted() => token.IsCancellationRequested || busy || suspended || Stopping || DiscardButton.IsEnabled;
             string? reason = null;
-            var summary = SignInPlan.Describe(plan.Targets, intel);
-            if (plan.ReapplySeconds > 0) summary += $"  ·  Reapply every {plan.ReapplySeconds} s";
             bool proceed = !Interrupted() && (prefs.ShowSkipReminder
-                ? await signInServices.Countdown(summary, token, plan.Unverified, cause => reason = cause)
+                ? await signInServices.Countdown(CountdownSummary(plan), token, plan.Unverified, cause => reason = cause)
                 : await signInServices.WaitForShift(token, cause => reason = cause));
             if (!proceed || Interrupted())
             {
@@ -475,8 +446,13 @@ public partial class MainWindow
                 tray?.SetReapplyStatus(reason == null ? TrayReapplyStatus.UserSkipped : TrayReapplyStatus.Skipped, message);
                 return;
             }
-            if (await SubmitAsync(plan.Targets, plan, token) && !token.IsCancellationRequested)
-                StartRepeating(plan);
+            // Wait for any interval save, recheck or wake. Only a protected
+            // interval edit by this window can advance the reserved revision.
+            while (!Interrupted() && (busy || suspended || !signInServices.DesktopReady()))
+                await signInServices.WaitForNextCheck(token);
+            if (!Interrupted() && countdownPlan is { } selected &&
+                await SubmitAsync(selected.Targets, selected, token) && !token.IsCancellationRequested)
+                StartRepeating(selected, repeatWaitingReason);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
@@ -488,7 +464,7 @@ public partial class MainWindow
         catch (Exception ex)
         {
             if (Stopping || countdown != source) return;
-            approval = currentApproval;
+            approval = countdownPlan ?? currentApproval;
             ShowReapply();
             if (approval == null && ex.Message.StartsWith(SignInPlan.DisabledMessage, StringComparison.Ordinal))
                 ReportAutomaticFailure(TrayReapplyStatus.Disabled, ex.Message);
@@ -502,6 +478,7 @@ public partial class MainWindow
         }
         finally
         {
+            countdownPlan = null;
             if (countdown == source)
             {
                 countdown = null;
@@ -510,36 +487,4 @@ public partial class MainWindow
         }
     }
 
-    private IReadOnlyList<OperationResult>? ApplyAtSignIn(SignInPlan plan, PlatformDiagnostics info,
-        DriverState startupDriver, Func<bool> allowed, bool repeating)
-    {
-        if (journal.BlockReason() is string block) throw new InvalidOperationException(block);
-        var savedPlan = journal.ApprovedFor(cpu);
-        if (savedPlan == null) throw new InvalidOperationException(SignInPlan.DisabledMessage + " Sign-in settings changed.");
-        if (savedPlan != plan) throw new InvalidOperationException("Sign-in settings changed.");
-        var evidence = SignInServices.ReadSystemInfo(signInServices!.Evidence);
-        string? reason = journal.CurrentBoot() != plan.Marker ||
-            evidence != null && (evidence.Boot != plan.Boot || evidence.Logon != plan.Logon)
-            ? "Windows session information changed." : plan.ApprovalProblem(journal, cpu);
-        if (reason != null)
-        {
-            journal.SetApproval(cpu, null);
-            throw new InvalidOperationException(SignInPlan.DisabledMessage + " " + reason);
-        }
-        if (evidence == null) throw new SignInInfoUnavailableException("Windows startup history is unavailable.");
-        plan.CheckEnvironment(journal, cpu, info.Bios, SignInServices.ReadSystemInfo(signInServices.TaskEnabled));
-        if (!allowed()) throw new InvalidOperationException("Cancelled before dispatch.");
-        if (startupDriver == DriverState.Unavailable)
-            throw new SignInInfoUnavailableException(startupDriver.Describe());
-        if (startupDriver != DriverState.Ready)
-            throw new InvalidOperationException(startupDriver.Describe());
-        if (repeating && intel)
-        {
-            if (!simulated && SystemInfo.Conflict() is string conflict) throw new InvalidOperationException(conflict);
-            var probe = device.ProbeFor(plan.Targets);
-            if (probe.AccessBusy) throw new HardwareBusyException("Intel MSR interface busy.");
-            if (AlreadyApplied(plan.Targets, probe)) return null;
-        }
-        return journal.DispatchApproved(cpu, plan, () => session.Execute(plan.Targets, allowed), repeating);
-    }
 }

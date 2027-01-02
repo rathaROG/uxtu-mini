@@ -208,7 +208,7 @@ public sealed class IntelAdapter : ICpuAdapter
         catch (Exception ex) when (HardwareError(ex) && index < fields.Length)
         {
             results[index] = new(fields[index].ToString(), Outcome.NotSent, ex.Message, Domain(fields[index]))
-                { TransientBusy = ex is HardwareBusyException };
+                { TransientBusy = true };
             return results;
         }
     }
@@ -227,7 +227,7 @@ public sealed class IntelAdapter : ICpuAdapter
         {
             // A previous operation in this batch or another tool may have altered the field.
             if (regs.Read(change.Field) != change.Before)
-                return new(label, Outcome.NotSent, "Hardware state changed while preparing this request.");
+                return new(label, Outcome.NotSent, "Hardware state changed while preparing this request.") { TransientBusy = true };
             var observed = change.Before;
             if (change.Before != change.After)
             {
@@ -262,7 +262,7 @@ public sealed class IntelAdapter : ICpuAdapter
         catch (Exception ex) when (HardwareError(ex))
         {
             // A lost response or unreadable expected result is not proof of rejection.
-            return new(label, dispatched ? Outcome.Unknown : Outcome.NotSent, ex.Message);
+            return new(label, dispatched ? Outcome.Unknown : Outcome.NotSent, ex.Message) { TransientBusy = !dispatched };
         }
     }
 

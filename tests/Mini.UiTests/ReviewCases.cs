@@ -19,8 +19,7 @@ internal static class ReviewCases
         string path = Path.Combine(Path.GetTempPath(), $"mini-review-{Guid.NewGuid():N}.json");
         var cpu = new CpuIdentity("AuthenticAMD", 26, 68, 0, "AMD Ryzen 9 9955HX");
         var selected = new TuneRequest(83, -8);
-        var first = new SignInEvidence("first", "a", true, null);
-        var second = new SignInEvidence("second", "b", true, "first");
+        var first = "a";
         string boot = Guid.NewGuid().ToString("N");
         int writes = 0;
         using var device = AmdAdapter.Simulate(cpu, _ => { writes++; return 1; });
@@ -37,42 +36,25 @@ internal static class ReviewCases
             var results = new TuningSession(device, cpu, Open(), () => null).Execute(request);
             Check(results.All(r => r.Status == Outcome.Accepted), "Manual confirmation on fixture");
         }
-        void Refuse(Action action, string message)
-        {
-            try { action(); }
-            catch (InvalidOperationException) { count++; return; }
-            throw new Exception(message);
-        }
-
         try
         {
             Manual(selected);
-            SignInPlan.Approve(Open(), cpu, selected, caps, first, "A");
+            SignInPlan.Approve(Open(), cpu, selected, caps, first);
             boot = Guid.NewGuid().ToString("N");
-            var crash = second with { Clean = false };
-            Refuse(() => SignInPlan.Claim(Open(), cpu, crash, "A", true), "Unclean shutdown must disarm");
             var j = Open();
-            Check(j.VoltageNeedsReview(cpu) && j.LastFor(cpu) == null && j.SavedFor(cpu) == selected &&
-                j.ApprovedFor(cpu) == null && SignInPlan.Choices(j, cpu, caps).Targets == new TuneRequest(83),
-                "No old voltage consent or same-boot history after a crash");
-            Refuse(() => SignInPlan.Approve(Open(), cpu, selected, caps, crash, "A"), "Cannot immediately re-arm");
+            Check(j.LastFor(cpu) == null && j.SavedFor(cpu) == selected && j.ApprovedFor(cpu)?.Targets == selected,
+                "A new boot resets dispatch history but keeps both choices");
             Manual(new(81));
-            SignInPlan.Approve(Open(), cpu, new(81), caps, crash, "A");
-            boot = Guid.NewGuid().ToString("N");
-            var third = new SignInEvidence("third", "c", true, "second");
-            Refuse(() => SignInPlan.Approve(Open(), cpu, new(Core: -8), caps, third, "A"),
-                "Later clean boots and temperature-only writes cannot launder voltage approval");
-            Check(Open().VoltageNeedsReview(cpu), "Voltage review persists on disk");
+            Check(Open().ApprovedFor(cpu)?.Targets == new TuneRequest(81, -8),
+                "A confirmed temperature change keeps voltage");
             Manual(new(Core: -6));
-            Check(!Open().VoltageNeedsReview(cpu) && Open().ApprovedFor(cpu) == null,
-                "Manual re-test permits new consent, never automatic approval");
-            SignInPlan.Approve(Open(), cpu, new(Core: -6), caps, third, "A");
-
+            Check(Open().ApprovedFor(cpu)?.Targets == new TuneRequest(81, -6),
+                "A confirmed voltage change keeps temperature");
             // A cancellation after Begin or an adapter-level lock failure must
             // restore the consumed claim, without changing old LastSent history.
             boot = Guid.NewGuid().ToString("N");
-            var fourth = new SignInEvidence("fourth", "d", true, "third");
-            var plan = SignInPlan.Claim(Open(), cpu, fourth, "A", true)!;
+            var fourth = "d";
+            var plan = SignInPlan.Reserve(Open(), cpu, fourth)!;
             int before = writes;
             j = Open();
             int checks = 0;
@@ -80,16 +62,16 @@ internal static class ReviewCases
             var results = j.DispatchApproved(cpu, plan, () => session.Execute(plan.Targets, () => ++checks == 1));
             Check(SignInPlan.NothingSent(results) && checks == 2 && before == writes &&
                 Open().ApprovedFor(cpu) == plan && Open().LastFor(cpu) == null &&
-                SignInPlan.Claim(Open(), cpu, fourth, "A", true) == null, "Cancel after Begin preserves only future eligibility");
+                SignInPlan.Reserve(Open(), cpu, fourth) == null, "Cancel after Begin preserves only future eligibility");
 
-            var next = new SignInEvidence("fifth", "e", true, "fourth");
+            var next = "e";
             boot = Guid.NewGuid().ToString("N");
-            plan = SignInPlan.Claim(Open(), cpu, next, "A", true)!;
+            plan = SignInPlan.Reserve(Open(), cpu, next)!;
             j = Open();
             j.DispatchApproved(cpu, plan, () =>
             {
                 j.Begin(cpu, plan.Targets);
-                Check(j.ApprovedFor(cpu) == null, "Pending record disarms before dispatch");
+                Check(j.ApprovedFor(cpu) == plan && !j.CanReapply(cpu), "Pending preserves approval but blocks a duplicate dispatch");
                 OperationResult[] blocked = [new("CPU", Outcome.NotSent, "busy"), new("Cache", Outcome.Skipped, "stopped")];
                 j.Complete(false, blocked);
                 return blocked;
@@ -98,12 +80,12 @@ internal static class ReviewCases
                 "A busy driver preserves approval but cannot invent same-boot history");
             Check(!SignInPlan.NothingSent([]) &&
                 !SignInPlan.NothingSent([new("CPU", Outcome.Accepted, "sent"), new("Next", Outcome.NotSent, "busy")]) &&
-                !SignInPlan.NothingSent([new("CPU", Outcome.Unknown, "lost")]), "Partial, missing and unknown results stay disarmed");
+                !SignInPlan.NothingSent([new("CPU", Outcome.Unknown, "lost")]), "Partial, missing and unknown results cannot count as a confirmed cancellation");
 
             // A transient driver failure at the final sign-in check is visible
             // even when startup is hidden. No driver, tray or real task is used.
             boot = Guid.NewGuid().ToString("N");
-            var sixth = new SignInEvidence("sixth", "f", true, "fifth");
+            var sixth = "f";
             var services = new SignInServices(() => sixth, () => true, () => new("A", "test", "test"),
                 (_, _, _) => Task.FromResult(true));
             var w = new MainWindow(new Preferences { StartInTray = true }, true, cpu,
@@ -111,16 +93,12 @@ internal static class ReviewCases
                 () => DriverState.Missing, simulatedJournal: Open(), simulatedSignIn: services);
             w.RunSignInAsync().GetAwaiter().GetResult();
             Check(w.StartupNotice.Text.Contains("PawnIO") && w.StartupNotice.Text.Contains("skipped") &&
-                Open().ApprovedFor(cpu)?.Boot == sixth.Boot && SignInPlan.Claim(Open(), cpu, sixth, "A", true) == null,
+                Open().ApprovedFor(cpu)?.Logon == sixth && SignInPlan.Reserve(Open(), cpu, sixth) == null,
                 "Transient PawnIO failure keeps the approval for future logons only");
             w.Close();
 
-            // Also cover a manual launch after a crash without prior approval.
-            Manual(new(Core: -5));
-            boot = Guid.NewGuid().ToString("N");
-            Refuse(() => SignInPlan.Approve(Open(), cpu, new(Core: -5), caps, crash, "A"),
-                "Cannot bypass review by opening Settings directly");
-            Check(Open().VoltageNeedsReview(cpu), "Manual launch also records unsafe shutdown evidence");
+            Manual(new(Core: 0));
+            Check(Open().ApprovedFor(cpu)?.Targets == new TuneRequest(81, 0), "Explicit zero replaces the prior sign-in voltage");
         }
         finally { File.Delete(path); }
 

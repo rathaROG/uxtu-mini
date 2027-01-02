@@ -12,7 +12,7 @@ UXTU Mini is a Windows x64 app for setting a CPU voltage offset and a maximum CP
 2. [Verify the installer](#verify-the-installer) and run `UXTU-Mini-0.3.1-win-x64.msi`. The unsigned installer includes the .NET runtime and installs Mini in `%ProgramFiles%\UXTU Mini`. Only run a copy you trust.
 3. Open **UXTU Mini** from Start. Approve the Windows User Account Control (UAC) prompt if it appears. CPU tuning and sign-in startup require the installed copy.
 4. CPU tuning needs [PawnIO](https://pawnio.eu/). Mini shows **Open PawnIO homepage** and **Check again** on the main page if PawnIO is missing or installed but inactive. Install the driver separately if needed, then choose **Check again**. The notice disappears when Mini can open the driver. If access is denied or unavailable, Mini offers a recheck without the link.
-5. Exit other tuning tools before using CPU controls. Mini checks for conflicts with tools such as full UXTU, AMD Ryzen Master and the Intel XTU service. After resolving a conflict, choose **Settings → Check again**.
+5. Exit other tuning tools before using CPU controls. Mini checks for conflicts with full UXTU and other tools that can tune your processor, including Ryzen Master on AMD and the XTU service on Intel. After resolving a conflict, choose **Settings → Check again**.
 
 ### Reopen Mini from Start
 
@@ -38,7 +38,7 @@ Run the MSI directly over an existing Mini installation. Setup closes Mini, incl
 
 | Setup option | What happens |
 | --- | --- |
-| **Upgrade** (default) | Replaces Mini and preserves preferences, saved values, compatible sign-in approvals, startup tasks and reports. Mini checks the CPU, firmware and shutdown history before reapplying anything. |
+| **Upgrade** (default) | Replaces Mini and preserves preferences, saved values, compatible sign-in selections, startup tasks and reports. |
 | **Clean install** | After confirmation, clears Mini settings, saved values, approvals, reports and startup tasks for all Windows users. PawnIO stays installed. |
 
 Setup recognizes earlier private MSI builds and ZIP installations with a valid inventory. An unattended MSI installation preserves data unless you pass `MINICLEAN=1`. If you want to keep settings, choose **Upgrade** and leave the existing installation in place.
@@ -93,52 +93,60 @@ Reset leaves the BIOS, Windows startup preference, overlay settings and reports 
 2. Turn on **Apply at sign-in** on Home to reveal its options. Mini also enables **Start Mini with Windows**.
 3. Check the targets beside the switches. Select **Voltage offset** (**Curve Optimizer** on AMD), **Temperature limit**, or both. Mini saves each selection immediately. If you leave both off, Mini sends no CPU settings and the main switch returns to off on the next launch.
 4. Leave **Show reminder** on to see the countdown, or turn it off to hide the popup. You can still hold **Shift** to skip.
-5. Leave **Reapply every** at **None** (the default) to apply once. Choose **5 seconds**, **10 seconds**, **30 seconds** or **60 seconds** to repeat. The first interval starts only after Mini successfully applies the selected values at sign-in. Opening Mini manually never starts repeats.
+5. Leave **Reapply every** at **None** (the default) to apply once. Choose **5 seconds**, **10 seconds**, **30 seconds** or **60 seconds** to keep checking after the sign-in countdown. Opening Mini manually never starts repeats.
+
+Temperature and voltage are independent. If the temperature limit succeeds and the voltage request fails, you can still select the limit. When you successfully apply a new value manually, Mini updates that value for sign-in if you already selected it, even while paused. Other selections stay as they were.
 
 If a switch is unavailable, apply or discard pending edits and read the hint under **Apply at sign-in**. On Intel, Mini can also offer an existing negative offset that it can read and reproduce exactly when saved offsets are missing. Check which domains and numbers are listed before selecting voltage. On AMD, selecting a setting authorizes Mini to send the acknowledged target again even though readback is unavailable.
 
 ### Skip this sign-in
 
-Mini waits for your desktop to unlock. With the reminder on, the **10-second countdown** starts once the popup and **Skip** button are visible. Choose **Skip** or hold **Shift** for one second to cancel both the initial request and all repeats for this sign-in. With the reminder off, you have the same ten seconds to hold **Shift**. Locking the desktop or changing the reminder during the countdown cancels the attempt.
+Mini waits for your desktop to unlock. During the **10-second countdown**, choose **Skip**, hold **Shift** for one second or exit Mini to cancel the initial request and all repeats for this sign-in. Shift works even if another window covers the popup or you turned off **Show reminder**. The clock pauses while Windows is locked or showing an administrator prompt.
+
+**Skipping leaves your selections in place.** Mini will try them again at the next sign-in, even after a crash, forced shutdown or BIOS update. If you skipped an unstable undervolt, open Mini and turn off **Voltage offset** or **Curve Optimizer** before your next sign-in.
+
+Changing **Show reminder** during the countdown takes effect at your next sign-in. Changing **Reapply every** sets the interval for this sign-in. Neither change restarts or skips the countdown.
 
 ### Change or stop repeats
 
-Repeats run while Mini is open, including in the tray. Mini checks the approved settings before each repeat. Intel skips writes when every selected value already matches exactly. AMD sends the selected values again because readback is unavailable. Each interval starts when the previous check finishes. Changing the interval restarts the timer without applying anything immediately.
+Repeats run while Mini is open, including in the tray. On Intel, Mini skips each setting that already matches exactly. On AMD, it sends the selected values again because readback is unavailable. Each interval starts when the previous check finishes. Changing the interval restarts the timer without applying anything immediately.
 
-When you select an interval, the word beside **Reapply every** shows its status. Hover over the word or dropdown for details. Turning off **Apply at sign-in** folds the options away. **Paused** beside the heading shows that Mini remembers your targets and interval. If a failure clears approval, **Stopped** can appear beside the heading.
+When you select an interval, the word beside **Reapply every** shows its status. Hover over the word or dropdown for details.
 
 | Status | Meaning |
 | --- | --- |
-| **Scheduled** | Mini will start repeating after it successfully applies the selected values at your next sign-in. |
+| **Scheduled** | Repeats start after the countdown at your next sign-in. |
 | **Running** | Mini is checking the selected values at the chosen interval. |
 | **Waiting** | Mini skipped a check and will try again at the next interval. |
-| **Stopped** | The schedule ended for this sign-in. Check the message in Mini and whether **Apply at sign-in** is still on. |
+| **Stopped** | The schedule ended for this sign-in. Check the message in Mini. |
 | **Paused** | You turned off **Apply at sign-in** and Mini remembers your selection. |
 | **Off** | No values are selected for sign-in. |
 
-Locking Windows, switching to the secure desktop for an administrator prompt, or briefly losing access to the CPU or Windows startup history can delay a repeat. Mini checks again at the next interval without sending catch-up requests. Opening **Reset and restart…** holds off repeats while the dialog is open. Cancelling leaves the schedule intact.
+If the CPU is busy, another tuning tool is running or Mini cannot read a setting, Mini tries again at the next interval. A missed voltage reading still lets Mini apply temperature. With **None**, Mini skips the affected request. Locking Windows, an administrator prompt or an open **Reset and restart…** dialog can also delay a check. Mini resumes without sending catch-up requests.
 
-If AMD firmware reports **Busy** partway through a repeat, Mini keeps the saved values and tries the full request again at the next interval only when the same commands and values were already accepted in this session. A busy reply during the initial sign-in request never starts repeats.
+If another program briefly locks Mini’s saved settings, Mini waits before starting the countdown. During repeats it checks again at the next interval. It always reads your saved selection before sending a request.
+
+After sleep, pending edits stay in the editor. Repeats resume once the desktop is unlocked. With **None**, check your settings after waking the computer.
 
 | To do this | Choose |
 | --- | --- |
 | Stop repeats and keep the one-time sign-in request | Set **Reapply every** to **None**. |
 | Pause automatic CPU changes and keep Mini starting with Windows | Turn off **Apply at sign-in**. Mini remembers your selections for the next time you enable it. |
-| Stop Mini starting with Windows and clear active or paused selections | Turn off **Settings → Start Mini with Windows**. |
+| Stop Mini starting with Windows and clear active or paused selections | Turn off **Settings → Start Mini with Windows**. If Windows cannot remove the startup task, Mini keeps your selections. |
 
 Background checks keep keyboard focus on the CPU inputs, sign-in switches, interval list and **Start Mini with Windows** in Settings. If you change a sign-in setting or the interval during a check, Mini finishes any request already sent before saving the change.
 
-Editing a CPU value stops future repeats. If the edit cancels a check before Mini sends anything, the other values keep their result badges. Choose **Discard** to restore the previous value and its badge. If a request is already in progress, it can finish while your new text stays pending.
+Mini repeats only the selected values. Typing in a field, switching **Link cache**, choosing **Discard** or using **Check again** leaves the schedule running. Repeats never send your pending edits.
 
-On Intel, switching **Link cache** changes the editor immediately and stops repeats without sending a voltage request. Repeats also stop when you change the selected targets, start a manual request, confirm **Reboot and reset**, choose **Check again**, suspend Windows or exit Mini. Waking the computer or reopening Mini does not restart the schedule.
+**Exit Mini** stops repeats and cancels requests that have not yet been sent. Mini records any request already in progress before closing. Exiting leaves an applied undervolt in effect. Restarting Windows normally clears it.
 
 ### Check the outcome
 
 If an automatic request fails, Mini shows **Reapply failed** for three seconds at the top of the desktop. It leaves keyboard and mouse input alone and works even with the game overlay and countdown reminder off. The reason remains in Mini. If Mini is hidden in the tray and **Apply at sign-in** turns off or you need to restart Windows, Mini also sends a tray notification. Temporary waits and deliberate skips do not show a failure popup.
 
-A temporary conflict can skip the initial sign-in request. A BIOS version change, missed startup, unverifiable shutdown, firmware rejection, partial write or uncertain result can turn **Apply at sign-in** off. Applying a different value manually, adding an unapproved setting or requesting a zero offset clears approval. Repeating an approved nonzero setting successfully keeps the selection.
+If the CPU rejects one setting, Mini stops repeating that setting. The other can continue. To resume repeats for the rejected setting, successfully **Apply** a working value for it. Otherwise Mini tries the saved selection again at the next sign-in.
 
-If Mini cannot verify the session in which an undervolt was applied, it leaves the affected fields blank and excludes voltage from **Apply saved**. A previously approved temperature may still reapply after a compatible upgrade. Check stability before entering voltage again. A temperature-only request cannot clear a voltage warning. To clear the saved settings and restart Windows, see [Reset](#saved-values-and-reset).
+If Mini cannot determine whether a command reached the CPU, it blocks further changes until you restart Windows. Your selections remain saved. To clear them and restart Windows, see [Reset](#saved-values-and-reset).
 
 ## Game overlay
 
@@ -209,7 +217,7 @@ Home, Game overlay and Settings keep the same window size as you switch pages. S
 
 **Start in tray at sign-in** keeps the main window hidden on a startup launch. Open Mini from the tray or Start. Closing the window defaults to **Minimize to tray**. To quit, use **Exit Mini** in Settings, the tray menu, or choose **Exit** under **When I close the window**.
 
-**Settings → Device** summarizes the CPU, driver, latest request and any warnings. **Show details** reveals the BIOS, PawnIO package, Windows security status, available Intel mailbox samples and recent startup-history read errors. On Intel, **Previous request** lists the time, targets and results from the earlier request. A new request replaces this section with **Last request**. Waking from sleep or resetting CPU settings clears the displayed history. **Copy details** copies the full report even when the details are collapsed. **Check again** refreshes controls without applying settings and asks before discarding pending edits.
+**Settings → Device** summarizes the CPU, driver, latest request and any warnings. **Show details** reveals the BIOS, PawnIO package, Windows security status and available Intel mailbox samples. On Intel, **Previous request** lists the time, targets and results from the earlier request. A new request replaces this section with **Last request**. Waking from sleep or resetting CPU settings clears the displayed history. **Copy details** copies the full report even when the details are collapsed. **Check again** refreshes controls and keeps pending edits.
 
 Mini stores preferences in `%LocalAppData%\UXTU Mini\preferences.json` and the protected CPU record in `%ProgramData%\UXTU Mini\last-dispatch.json`. **Previous request** comes from this CPU record. Each account’s protected subfolder can hold up to 64 diagnostic reports in `results.json`. These reports never authorize CPU changes.
 

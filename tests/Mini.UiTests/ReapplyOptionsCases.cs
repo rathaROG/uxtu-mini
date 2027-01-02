@@ -17,18 +17,16 @@ internal static class ReapplyOptionsCases
         var prefs = new Preferences();
         Check(prefs is { ShowSkipReminder: true, ReapplySeconds: 0 }, "New preferences show the reminder with repetition off");
         var cpu = new CpuIdentity("AuthenticAMD", 26, 68, 0, "AMD Ryzen 9 9955HX");
-        var evidence = new SignInEvidence("boot", "logon", true, null);
-        var services = new SignInServices(() => evidence, () => true, () => new("bios", "windows", "pawn"),
+        var services = new SignInServices(() => "logon", () => true, () => new("bios", "windows", "pawn"),
             (_, _, _) => throw new InvalidOperationException("Unexpected countdown"));
         var journal = SessionJournal.Simulated();
-        journal.Evidence = services.Evidence;
         var targets = new TuneRequest(84, -8);
         journal.Begin(cpu, targets);
         journal.Complete(false, [new("Tctl", Outcome.Accepted, "ok"), new("cHTC", Outcome.Accepted, "ok"),
             new("Curve", Outcome.Accepted, "ok", VoltageDomain.Core)]);
         int writes = 0;
         var device = AmdAdapter.Simulate(cpu, _ => { writes++; return 1; });
-        var plan = SignInPlan.Approve(journal, cpu, targets, device.Probe(), evidence, "bios");
+        var plan = SignInPlan.Approve(journal, cpu, targets, device.Probe(), services.Logon());
         var driver = DriverState.Ready;
         var w = new MainWindow(prefs, false, cpu, device, () => driver, simulatedJournal: journal, simulatedSignIn: services);
         try
@@ -108,15 +106,134 @@ internal static class ReapplyOptionsCases
                 "Restoring controls makes the remembered choice available without resuming automatically");
         }
         finally { w.Close(); }
-        CacheOnly(services, evidence);
+        CacheOnly(services);
+        foreach (string change in new[] { "hide", "show", "every", "none", "skip", "shift", "exit", "replaced" })
+            DuringCountdown(change);
+        IntervalWhileLocked();
     }
 
-    private static void CacheOnly(SignInServices services, SignInEvidence evidence)
+    private static void IntervalWhileLocked()
+    {
+        var cpu = new CpuIdentity("GenuineIntel", 6, 158, 10, "Intel Core i7-8750H");
+        bool locked = false;
+        var journal = new SessionJournal(null,
+            () => locked ? throw new IOException("Journal busy", unchecked((int)0x80070020)) : "12345678901234567890123456789012",
+            () => "fixture");
+        var target = new TuneRequest(84);
+        using var seed = new IntelStub();
+        new TuningSession(seed, cpu, journal, () => null).Execute(target);
+        SignInPlan.Approve(journal, cpu, target, seed.Probe(), "first", reapplySeconds: 5);
+        var delays = new List<int>();
+        TaskCompletionSource tick = null!;
+        int waits = 0, prompts = 0;
+        MainWindow w = null!;
+        var services = new SignInServices(() => "next", () => true, () => new("bios", "test", "test"),
+            (summary, _, _) => { prompts++; return Task.FromResult(summary.Contains("Reapply every 10 s")); })
+        {
+            // Hold the journal between the initial refresh and the protected
+            // selection check. Save an interval edit before the retry runs.
+            Conflict = () => { if (waits == 0) locked = true; return null; },
+            WaitForNextCheck = _ =>
+            {
+                if (++waits > 1) throw new InvalidOperationException("Unexpected wait.");
+                locked = false;
+                w.ReapplySeconds.SelectedIndex = 2;
+                return Task.CompletedTask;
+            },
+            WaitForRepeat = (seconds, _) => { delays.Add(seconds); tick = new(); return tick.Task; }
+        };
+        var adapter = new IntelStub();
+        w = new MainWindow(new Preferences(), true, cpu, adapter, simulatedJournal: journal, simulatedSignIn: services);
+        try
+        {
+            w.SignIn.IsChecked = true;
+            w.RunSignInAsync(loadControls: true).GetAwaiter().GetResult();
+            Check(waits == 1 && prompts == 1 && adapter.Count == 1 && delays is [10],
+                "An interval saved while waiting for the journal reaches one countdown and one timer");
+            locked = true;
+            w.ReapplySeconds.SelectedIndex = 3;
+            Check(w.ReapplySeconds.SelectedIndex == 2 && w.RepeatStatus.Text == "Waiting" && delays is [10, 10] &&
+                w.ReapplyStatus.Text.Contains("Journal busy"), "A locked interval save keeps the previous schedule");
+            locked = false;
+            adapter.Last = null;
+            tick.SetResult();
+            Check(adapter.Count == 2 && adapter.Last == target && delays is [10, 10, 10] && w.RepeatStatus.Text == "Running",
+                "The next tick revalidates the old interval and restores the approved limit");
+            locked = true;
+            w.ReapplySeconds.SelectedIndex = 0;
+            locked = false;
+            tick.SetResult();
+            Check(adapter.Count == 2 && delays.Count == 3 && w.RepeatStatus.Text == "Stopped" &&
+                w.ReapplyStatus.Text.Contains("Journal busy"), "A failed None save still stops the current timer");
+        }
+        finally { w.Exit(); }
+    }
+
+    private static void DuringCountdown(string change)
+    {
+        var cpu = new CpuIdentity("GenuineIntel", 6, 158, 10, "Intel Core i7-8750H");
+        var journal = SessionJournal.Simulated();
+        var target = new TuneRequest(84);
+        using var seed = new IntelStub();
+        new TuningSession(seed, cpu, journal, () => null).Execute(target);
+        int initial = change == "every" ? 0 : 5;
+        SignInPlan.Approve(journal, cpu, target, seed.Probe(), "first", reapplySeconds: initial);
+
+        var finish = new TaskCompletionSource<bool>();
+        var prefs = new Preferences { ShowSkipReminder = change is not ("show" or "shift") };
+        int visible = 0, hidden = 0;
+        var delays = new List<int>();
+        CancellationToken pending = default;
+        var services = new SignInServices(() => "next", () => true, () => new("bios", "test", "test"),
+            (_, token, _) => { visible++; pending = token; return finish.Task; })
+        {
+            WaitForShift = (token, _) => { hidden++; pending = token; return finish.Task; },
+            WaitForRepeat = (seconds, token) => { delays.Add(seconds); return Task.Delay(Timeout.Infinite, token); }
+        };
+        var adapter = new IntelStub();
+        var w = new MainWindow(prefs, true, cpu, adapter, simulatedJournal: journal, simulatedSignIn: services);
+        bool closed = false;
+        w.Closed += (_, _) => closed = true;
+        try
+        {
+            w.SignIn.IsChecked = true;
+            var signIn = w.RunSignInAsync(loadControls: true);
+            Check(!signIn.IsCompleted && visible + hidden == 1 && (visible == 1) == prefs.ShowSkipReminder,
+                $"One pending sign-in countdown before {change}");
+            if (change is "hide" or "show" or "skip" or "shift")
+            {
+                bool before = prefs.ShowSkipReminder;
+                w.ShowSkipReminder.IsChecked = !before;
+                Click(w.ShowSkipReminder);
+                Check(prefs.ShowSkipReminder != before, $"The reminder preference changed during {change}");
+            }
+            int seconds = initial;
+            if (change is not ("hide" or "show"))
+            {
+                w.ReapplySeconds.SelectedIndex = 3;
+                w.ReapplySeconds.SelectedIndex = change == "none" ? 0 : 2;
+                seconds = change == "none" ? 0 : 10;
+            }
+            Check(!pending.IsCancellationRequested && !signIn.IsCompleted && adapter.Count == 0 &&
+                journal.ApprovedFor(cpu)?.ReapplySeconds == seconds && delays.Count == 0,
+                $"The {change} edit keeps the countdown and writes nothing early");
+            if (change == "replaced") journal.SetApproval(cpu, null);
+            if (change == "exit") w.Exit();
+            finish.SetResult(change is not ("skip" or "shift"));
+            signIn.GetAwaiter().GetResult();
+            bool apply = change is "hide" or "show" or "every" or "none";
+            Check(visible + hidden == 1 && adapter.Count == (apply ? 1 : 0) && adapter.Last == (apply ? target : null) &&
+                (apply && seconds > 0 ? delays.SequenceEqual([seconds]) : delays.Count == 0) &&
+                closed == (change == "exit"), $"The last protected interval and cancellation take effect after {change}");
+        }
+        finally { if (!closed) w.Close(); }
+    }
+
+    private static void CacheOnly(SignInServices services)
     {
         var cpu = new CpuIdentity("GenuineIntel", 6, 94, 3, "Intel Core i7-6700HQ");
         var target = new TuneRequest(Cache: -25);
         var journal = SessionJournal.Simulated();
-        journal.Evidence = services.Evidence;
         journal.Begin(cpu, target);
         journal.Complete(false, [new("Cache", Outcome.Verified, "ok", VoltageDomain.Cache)]);
         // The CPU reports no programmable thermal offset. Allow only mailbox queries.
@@ -125,7 +242,7 @@ internal static class ReapplyOptionsCases
             if (reg != 0x150 || (byte)(command >> 32) != 0x10)
                 throw new InvalidOperationException("Unexpected CPU write");
         });
-        SignInPlan.Approve(journal, cpu, target, device.Probe(), evidence, "bios");
+        SignInPlan.Approve(journal, cpu, target, device.Probe(), services.Logon());
         var w = new MainWindow(new Preferences(), false, cpu, device, simulatedJournal: journal, simulatedSignIn: services);
         try
         {

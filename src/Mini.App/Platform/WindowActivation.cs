@@ -49,7 +49,9 @@ internal sealed class WindowActivation : IDisposable
                 if (elapsed.ElapsedMilliseconds < 250) continue;
                 if (elapsed.ElapsedMilliseconds >= 8000 ||
                     !Mutex.TryOpenExisting(WindowInstance.Instance(userSid) + ".Closing", out var closing))
-                    return false;
+                    // The owner can release the instance and remove .Closing
+                    // between our timed wait and the marker lookup.
+                    return instance.WaitOne(0);
                 closing.Dispose();
             }
         }

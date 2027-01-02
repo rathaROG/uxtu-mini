@@ -82,26 +82,29 @@ internal static class SystemInfo
 
     internal static PlatformDiagnostics Diagnostics() => PlatformDiagnostics.Read();
 
-    public static string? Conflict() => Conflict(name =>
+    public static string? Conflict(CpuIdentity cpu) => Conflict(cpu, name =>
     {
         var matches = Process.GetProcessesByName(name);
         foreach (var process in matches) process.Dispose();
         return matches.Length != 0;
     });
 
-    private static readonly string[] Tuners =
+    private static readonly (string Name, string? Vendor)[] Tuners =
     [
-        "Universal x86 Tuning Utility", "Universal X86 Tuning Utility CLI", "ThrottleStop",
-        "AMD Ryzen Master", "RyzenMaster", "AMDRyzenMaster", "XTU", "PerfTune",
-        "XtuService", "GHelper", "HandheldCompanion"
+        ("Universal x86 Tuning Utility", null), ("Universal X86 Tuning Utility CLI", null),
+        ("ThrottleStop", "GenuineIntel"), ("XTU", "GenuineIntel"), ("PerfTune", "GenuineIntel"),
+        ("XtuService", "GenuineIntel"), ("AMD Ryzen Master", "AuthenticAMD"),
+        ("RyzenMaster", "AuthenticAMD"), ("AMDRyzenMaster", "AuthenticAMD"),
+        ("GHelper", null), ("HandheldCompanion", null)
     ];
 
-    internal static string? Conflict(Func<string, bool> isRunning)
+    internal static string? Conflict(CpuIdentity cpu, Func<string, bool> isRunning)
     {
         try
         {
-            foreach (var name in Tuners)
+            foreach (var (name, vendor) in Tuners)
             {
+                if (vendor != null && cpu.Vendor != vendor) continue;
                 if (!isRunning(name)) continue;
                 return name switch
                 {

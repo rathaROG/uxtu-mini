@@ -33,9 +33,9 @@ internal static class MaintenanceCases
             var journal = Saved();
             int writes = 0;
             var device = AmdAdapter.Simulate(cpu, _ => { writes++; return 1; });
-            var now = new SignInEvidence("first", "a", true, null);
-            var approval = SignInPlan.Approve(journal, cpu, target, device.Probe(), now, "bios");
-            now = now with { Logon = "b" };
+            var now = "a";
+            var approval = SignInPlan.Approve(journal, cpu, target, device.Probe(), now);
+            now = "b";
             var prompt = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             CancellationToken countdown = default;
             var services = new SignInServices(() => now, () => true, () => new("bios", "test", "test"),

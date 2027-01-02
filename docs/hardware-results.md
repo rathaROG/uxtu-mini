@@ -35,9 +35,9 @@ Expect a programmable TCC requirement and unavailable voltage for `06_BD`. For t
 | Intel Core offset readback differs | Core shows **Failed**. Mini skips a pending Cache request. Differences outside the offset bits alone do not fail verification. |
 | Intel readback already matches | Mini returns **Verified** with **Already set** and skips the tuning write. |
 | AMD name and CPUID disagree | Mini offers monitoring only and sends no tuning command. |
-| AMD temperature needs two commands | Both must succeed for a new target. If the second fails, Mini flags a partial target and skips a pending curve request. |
+| AMD temperature needs two commands | Both must succeed to save a new limit. A definite rejection leaves an independent curve request eligible. |
 | AMD firmware acknowledges a request | Mini shows **Accepted** and reports **Accepted (unverified)** under **Settings → Device → Show details**. The resulting target cannot be read back. |
-| Busy hardware during periodic reapply | Contention before a write or AMD `0xFC` with all subsequent steps skipped can defer the request until the next interval. After an accepted step, Mini requires an identical, fully accepted automatic request in the same session. A rejection or lost reply still stops repeats. |
+| Busy hardware during automatic tuning | A failed read before dispatch, contention or AMD `0xFC` defers the affected request until the next interval, if one is selected. A definite rejection stops repeats for that control until a successful manual correction or the next sign-in. A lost reply blocks all tuning until restart. |
 | Invalid input or a pre-dispatch failure | **Not sent** means Mini did not send the affected tuning command. **Skipped** marks an operation left out when the batch stopped. |
 | Lost response after dispatch or failed journal completion | **Unknown** blocks further writes until Mini can verify a new Windows boot. Reopening Mini cannot clear a pending machine-wide record. |
 

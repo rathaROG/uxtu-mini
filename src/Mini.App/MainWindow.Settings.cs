@@ -17,7 +17,7 @@ public partial class MainWindow
     private int copyFeedbackId;
     private DriverState? currentDriver;
 
-    private void ShowDeviceSummary(string? issue)
+    private void ShowDeviceSummary()
     {
         // An installed package does not imply access to the driver.
         string version = Regex.Match(systemDetails, @"^PawnIO package ([\d.]+)\b").Groups[1].Value;
@@ -37,7 +37,7 @@ public partial class MainWindow
         RequestSummary.SetResourceReference(ForegroundProperty,
             results?.Any(r => r.Status is not (Outcome.Verified or Outcome.Accepted)) == true ? "WarningBrush" : "SecondaryBrush");
 
-        DeviceWarning.Text = string.Join("\n", new[] { issue, resetBlockedReason,
+        DeviceWarning.Text = string.Join("\n", new[] { resetBlockedReason,
             currentDriver == DriverState.Ready && controlsUnavailable ? DriverAdvice.Text : null,
             systemDetails == "System details unavailable" ? systemDetails : null }
             .Where(s => !string.IsNullOrEmpty(s) && s != StartupNotice.Text).Distinct());

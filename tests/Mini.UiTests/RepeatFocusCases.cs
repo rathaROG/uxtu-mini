@@ -22,7 +22,6 @@ internal static class RepeatFocusCases
         var cpu = intel ? new CpuIdentity("GenuineIntel", 6, 0xBD, 1, "Intel Core Ultra 7 258V")
             : new CpuIdentity("AuthenticAMD", 26, 68, 0, "AMD Ryzen 9 9955HX");
         var target = intel ? new TuneRequest(84) : new TuneRequest(Core: -8);
-        var first = new SignInEvidence("boot", "first", true, null);
         var journal = SessionJournal.Simulated();
         journal.Begin(cpu, target);
         journal.Complete(false, intel ? [new("Temperature", Outcome.Verified, "ok")]
@@ -45,11 +44,12 @@ internal static class RepeatFocusCases
                 duringDispatch?.Invoke();
                 return busy ? 0xFCu : 1u;
             });
-        SignInPlan.Approve(journal, cpu, target, device.Probe(), first, "A", reapplySeconds: 5);
+        SignInPlan.Approve(journal, cpu, target, device.Probe(), "first", reapplySeconds: 5);
         var pending = new Queue<TaskCompletionSource>();
-        var services = new SignInServices(() => first with { Logon = "next" }, () => true,
-            () => { beforeDispatch?.Invoke(); return new("A", "test", "test"); }, (_, _, _) => Task.FromResult(true))
+        var services = new SignInServices(() => "next", () => true,
+            () => new("A", "test", "test"), (_, _, _) => Task.FromResult(true))
         {
+            BeforeAutomaticCheck = () => beforeDispatch?.Invoke(),
             WaitForRepeat = (_, _) =>
             {
                 var tick = new TaskCompletionSource();
@@ -111,14 +111,13 @@ internal static class RepeatFocusCases
             if (editBeforeDispatch)
             {
                 thermal = 100UL << 16;
-                var token = journal.ResetToken(cpu);
                 beforeDispatch = () => input.SelectedText = "9";
                 pending.Dequeue().SetResult();
                 beforeDispatch = null;
                 w.Surface.UpdateLayout();
                 Check(Focused() && input.Text == "89" && input.DataContext is DraftField { Change: 89, Result: null } &&
-                    writes == 1 && pending.Count == 0 && journal.ResetToken(cpu) == token && w.RepeatStatus.Text == "Stopped",
-                    "Typing during preflight cancels a repeat before it can restore a drifted Intel temperature");
+                    writes == 2 && pending.Count == 1 && journal.LastFor(cpu) == target && w.RepeatStatus.Text == "Running",
+                    "Typing during preflight leaves the pending edit intact while restoring only the approved limit");
                 return;
             }
 
@@ -138,9 +137,9 @@ internal static class RepeatFocusCases
                     input.DataContext is DraftField { Change: -10, Result: null } &&
                     w.DiscardButton.IsEnabled && w.ApplyButton.IsEnabled,
                     "Completing an AMD repeat preserves the in-flight edit and selection without labelling it accepted");
-                Check(writes == 2 && pending.Count == 0 && w.RepeatStatus.Text == "Stopped" &&
+                Check(writes == 2 && pending.Count == 1 && w.RepeatStatus.Text == "Running" &&
                     journal.SavedFor(cpu) == target && journal.LastFor(cpu) == target,
-                    "The original request completes but the edit stops subsequent writes and stays out of the journal");
+                    "The original request completes and the edit stays out of the running schedule and journal");
                 return;
             }
 
@@ -168,16 +167,16 @@ internal static class RepeatFocusCases
             }
 
             // Replace the selected digit through the actual two-way binding.
-            // A timer callback already queued before the edit must do nothing.
+            // The queued tick should still check the approved value.
             input.SelectedText = "9";
-            var draft = (DraftField)input.DataContext;
             var last = (reads, writes);
             pending.Dequeue().SetResult();
             w.Surface.UpdateLayout();
-            Check(Focused() && input.Text == (intel ? "89" : "-9") && input.DataContext == draft &&
+            Check(Focused() && input.Text == (intel ? "89" : "-9") && input.DataContext is DraftField draft &&
                 draft.Edited && draft.Text == input.Text && w.DiscardButton.IsEnabled && w.ApplyButton.IsEnabled &&
-                last == (reads, writes) && pending.Count == 0 && journal.SavedFor(cpu) == target,
-                $"{cpu.Name} keeps the edit and cancels queued work without touching the device or saved values");
+                (intel ? reads > last.reads && writes == last.writes : writes == last.writes + 1) &&
+                pending.Count == 1 && journal.SavedFor(cpu) == target && journal.LastFor(cpu) == target,
+                $"{cpu.Name} preserves the pending edit and focus while checking only the approved values");
         }
         finally { w.Exit(); }
     }

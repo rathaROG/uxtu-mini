@@ -4,7 +4,7 @@ using System.Linq;
 
 namespace UxtuMini.Platform;
 
-// Sign-in approval also checks the BIOS version. PawnIO package version and device access are separate.
+// PawnIO package version and device access are separate.
 internal sealed record PlatformDiagnostics(string Bios, string Windows, string PawnIO)
 {
     private const string Unknown = "unknown";
