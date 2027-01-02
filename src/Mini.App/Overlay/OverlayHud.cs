@@ -43,8 +43,13 @@ internal sealed class OverlayHud : Window
         ShowActivated = false;
         Topmost = true;
         ShowInTaskbar = false;
-        IsVisibleChanged += (_, _) => _order.Invalidate();
-        SizeToContent = SizeToContent.WidthAndHeight;
+        IsVisibleChanged += (_, _) =>
+        {
+            // Enabling auto-sizing before the first Show can leave a small strip
+            // centered in a minimum-sized native window until the readings change.
+            if (IsVisible) SizeToContent = SizeToContent.WidthAndHeight;
+            _order.Invalidate();
+        };
         Focusable = false;
         IsHitTestVisible = false;
         UseLayoutRounding = true;

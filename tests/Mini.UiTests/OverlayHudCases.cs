@@ -50,6 +50,47 @@ internal static class OverlayHudCases
             OverlayHud.Coordinates(Corner.TopRight, topBar, secondary, 700, 52, -100) == (-716, -1080),
             "A top taskbar permits overlap up to the secondary monitor's top edge");
 
+        // Only a real first Show exercises the native minimum window size. Measure
+        // the strip inside the transparent window, with no live sensors or keys.
+        Check(MonitorBounds.TryGet(0, out var primary), "Read the primary work area for HUD placement");
+        const Metric row = Metric.Default | Metric.CpuClock | Metric.CpuPower | Metric.GpuClock |
+            Metric.GpuPower | Metric.Vram | Metric.Memory;
+        CheckStartup(64, row);
+        CheckStartup(55, row);
+        CheckStartup(55, Metric.Fps);
+
+        void CheckStartup(int scale, Metric readings)
+        {
+            var display = new OverlayOptions { Position = Corner.BottomLeft, EdgeMarginPx = -52,
+                MaxWidthPercent = 80, ScalePercent = scale, Readings = readings };
+            var window = new OverlayHud { Opacity = 0 };
+            var content = (Viewbox)window.Content;
+            int left = primary.Work.Left + 16;
+            int bottom = Math.Min(primary.Work.Bottom + 52, primary.Monitor.Bottom);
+
+            void Show(string stage, SensorData sensors, bool sample = false)
+            {
+                window.Update(display, sensors, null, null, sample);
+                if (!window.IsVisible) window.Show();
+                window.Place(0);
+                window.UpdateLayout();
+                window.Place(0);
+                var edge = content.PointToScreen(new Point(0, content.ActualHeight));
+                Check(Math.Round(edge.X) == left && Math.Round(edge.Y) == bottom,
+                    $"{scale}% HUD at {stage}: expected strip edge {left},{bottom}, got {edge}");
+            }
+
+            try
+            {
+                Show("startup", SensorData.Empty);
+                window.Hide();
+                Show("visibility toggle", SensorData.Demo);
+                Show("editor preview", SensorData.Demo, sample: true);
+                Show("return to live readings", SensorData.Demo);
+            }
+            finally { window.Close(); }
+        }
+
         var hud = new OverlayHud("Intel Core Ultra 7 258V");
         var view = (Viewbox)hud.Content;
         var bar = (Border)view.Child;
